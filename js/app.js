@@ -273,6 +273,33 @@ const Home = {
     $('#intro-shuffle').addEventListener('click', () => { this.reset(); toast('Novo sorteio de filmes'); });
     const G = FXE().genie;
     if (G) G.onIndex = (i) => this.onIndex(i);
+    this.initPaging();
+  },
+
+  /* Celular: qualquer deslize (>= 30px) vira a "página" inteira — um filme por gesto,
+     sempre completando a transição, não importa o quanto o dedo andou. */
+  initPaging() {
+    if (!window.matchMedia('(pointer: coarse)').matches) return;
+    let sy = null, startIdx = 0;
+    const tops = () => [0, ...$$('#catalog-grid .reel').map((r) => Math.round(r.getBoundingClientRect().top + window.scrollY))];
+    const nearest = (list, y) => list.reduce((b, t, i) => (Math.abs(t - y) < Math.abs(list[b] - y) ? i : b), 0);
+    window.addEventListener('touchstart', (e) => {
+      sy = null;
+      if (Router.current !== 'home' || !this.items.length) return;
+      if (document.body.classList.contains('no-scroll') || e.touches.length > 1) return;
+      if (e.target.closest('input, textarea, .chips, .ac__list, .sheet')) return;
+      sy = e.touches[0].clientY;
+      startIdx = nearest(tops(), window.scrollY);
+    }, { passive: true });
+    window.addEventListener('touchend', (e) => {
+      if (sy === null) return;
+      const dy = sy - e.changedTouches[0].clientY;
+      sy = null;
+      if (Math.abs(dy) < 30) return; // toque, não deslize
+      const list = tops();
+      const target = Math.max(0, Math.min(list.length - 1, startIdx + (dy > 0 ? 1 : -1)));
+      window.scrollTo({ top: list[target], behavior: 'smooth' });
+    }, { passive: true });
   },
 
   toFeed() {

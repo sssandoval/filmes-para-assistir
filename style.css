@@ -877,3 +877,12 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
   .auth__card { max-width: 420px; padding: 28px 28px 22px; }
   .auth__brand .intro__title { font-size: clamp(4rem, 7.5vw, 8rem); }
 }
+
+/* =========================================================================
+   v5 — rolagem travada no celular: sempre completa a transição
+   ========================================================================= */
+@media (max-width: 899px) {
+  html.snap { scroll-snap-type: y mandatory; }
+  .reel { scroll-snap-stop: always; }   /* um filme por gesto, mesmo num arrasto forte */
+  .intro { scroll-snap-stop: always; }
+}
