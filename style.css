@@ -886,3 +886,18 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
   .reel { scroll-snap-stop: always; }   /* um filme por gesto, mesmo num arrasto forte */
   .intro { scroll-snap-stop: always; }
 }
+
+/* =========================================================================
+   v6 — modo app do iPhone (áreas seguras): a capa se ajusta ao espaço livre
+   ========================================================================= */
+@media (max-width: 899px) {
+  .reel__poster {
+    flex: 1 1 0;               /* ocupa só o que sobra entre o cabeçalho e o texto */
+    min-height: 120px;
+    max-height: min(52svh, 520px);
+    height: auto; width: auto; max-width: 100%;
+    aspect-ratio: 2 / 3;
+    align-self: flex-start;
+  }
+  .reel__text { flex: none; }
+}
