@@ -49,6 +49,8 @@
     <!-- ================= LOGIN ================= -->
     <section class="view" data-view="auth" id="view-auth" aria-label="Entrar">
       <div class="auth">
+        <div class="auth__stage" aria-hidden="true"><canvas id="popcorn-auth"></canvas></div>
+        <div class="auth__panel">
         <div class="auth__brand">
           <p class="kicker">Para ver a dois</p>
           <h1 class="intro__title">Filmes<br><em>para assistir</em></h1>
@@ -78,6 +80,7 @@
             <button class="btn btn--block" id="auth-google" type="button" data-own-pop>Continuar com Google</button>
             <button class="btn btn--link" id="auth-forgot" type="button">Esqueci a senha</button>
           </form>
+        </div>
         </div>
       </div>
     </section>

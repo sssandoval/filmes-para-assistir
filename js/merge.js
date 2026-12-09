@@ -128,9 +128,12 @@ Responda em português do Brasil, em tom natural (sem exageros nem emojis):
   return { a: A, b: B, movie, alternatives, ...result };
 }
 
+// palavras-chave técnicas do TMDB que não dizem nada sobre a história
+const JUNK_KW = /stinger|woman director|based on|sequel|remake|duringcredits|aftercredits|3d|imax|anime|live action|lgbt/i;
+
 function explainLocal(A, B, C, names, pick) {
-  const kwA = C.keywords.filter((k) => A.keywords.includes(k));
-  const kwB = C.keywords.filter((k) => B.keywords.includes(k));
+  const kwA = C.keywords.filter((k) => A.keywords.includes(k) && !JUNK_KW.test(k));
+  const kwB = C.keywords.filter((k) => B.keywords.includes(k) && !JUNK_KW.test(k));
   const gA = C.genres.filter((g) => A.genres.includes(g));
   const gB = C.genres.filter((g) => B.genres.includes(g));
   const parts = [];

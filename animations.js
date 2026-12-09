@@ -113,7 +113,7 @@
 
       // empurra as pipocas que já estão na tela (transferência de momentum)
       this.impulse(x, y, 200, 1200 * power);
-      if (window.FX_ENGINE.field) window.FX_ENGINE.field.explodeAtClient(x, y, power);
+      (window.FX_ENGINE.fields || []).forEach((f) => f.explodeAtClient(x, y, power));
 
       for (let i = 0; i < count; i++) {
         const angle = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * spread;
@@ -279,86 +279,153 @@
 
 
   /* -----------------------------------------------------------------------
-     1b. CAMPO DE PIPOCAS (fundo da tela inicial)
-     Cada pipoca tem uma "casa" e volta para ela com mola. O dedo/mouse empurra
-     e transfere a velocidade do gesto; um toque explode tudo em volta.
+     1b. CAMPO DE PIPOCAS (fundo do login e da tela inicial)
+     - Pipocas sempre na tela, flutuando em volta de uma "casa" (mola)
+     - Mouse/dedo cria um RASTRO DE AR: empurra para os lados, arrasta na
+       direção do movimento e gira conforme a velocidade (sem precisar clicar)
+     - Toque/clique explode as pipocas em volta
+     - Profundidade: as da frente e as do fundo ficam levemente desfocadas
      ----------------------------------------------------------------------- */
+  function kernelSprite(S, blurPx) {
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    if (blurPx && 'filter' in g) g.filter = `blur(${blurPx}px)`;
+    g.translate(S / 2, S / 2);
+    const R = S * 0.34;
+    // sombra interna / volume
+    g.fillStyle = 'rgba(110, 70, 25, 0.35)';
+    g.beginPath(); g.arc(R * 0.06, R * 0.18, R * 0.78, 0, 6.283); g.fill();
+    const lobes = 6 + ((Math.random() * 4) | 0);
+    const order = Array.from({ length: lobes }, (_, i) => i).sort(() => Math.random() - 0.5);
+    for (const i of order) {
+      const a = (i / lobes) * 6.283 + rand(-0.35, 0.35);
+      const d = rand(0.22, 0.58) * R;
+      const r = rand(0.36, 0.6) * R;
+      const x = Math.cos(a) * d, y = Math.sin(a) * d * 0.88;
+      const grad = g.createRadialGradient(x - r * 0.35, y - r * 0.45, r * 0.05, x, y, r * 1.05);
+      grad.addColorStop(0, '#fffbf2');
+      grad.addColorStop(0.42, '#f8ead0');
+      grad.addColorStop(0.78, '#ebcd93');
+      grad.addColorStop(1, '#b8873f');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.ellipse(x, y, r, r * rand(0.72, 0.98), a + rand(-0.5, 0.5), 0, 6.283);
+      g.fill();
+      // dobras da pipoca estourada
+      g.strokeStyle = 'rgba(160, 112, 52, 0.28)';
+      g.lineWidth = S * 0.012;
+      g.beginPath(); g.arc(x, y, r * 0.62, a + 2.0, a + 3.5); g.stroke();
+    }
+    // casca caramelizada aparecendo
+    g.fillStyle = '#9b5a1c';
+    for (let k = 0; k < 2; k++) {
+      g.beginPath();
+      g.ellipse(rand(-0.25, 0.25) * R, rand(0.05, 0.4) * R, R * rand(0.1, 0.16), R * rand(0.06, 0.1), rand(0, 3), 0, 6.283);
+      g.fill();
+    }
+    // brilho
+    const hi = g.createRadialGradient(-R * 0.3, -R * 0.4, 0, -R * 0.3, -R * 0.4, R * 0.7);
+    hi.addColorStop(0, 'rgba(255,255,255,0.55)');
+    hi.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = hi;
+    g.beginPath(); g.arc(-R * 0.3, -R * 0.4, R * 0.7, 0, 6.283); g.fill();
+    return c;
+  }
+  let KERNELS = null;
+  function kernels() {
+    if (KERNELS) return KERNELS;
+    const S = COARSE ? 160 : 200;
+    KERNELS = { sharp: [], soft: [] };
+    for (let i = 0; i < 7; i++) {
+      KERNELS.sharp.push(kernelSprite(S, 0));
+      KERNELS.soft.push(kernelSprite(S, S * 0.025));
+    }
+    return KERNELS;
+  }
+
+  // ponteiro global (mouse e dedo) compartilhado pelos campos
+  const FieldPtr = { x: -9999, y: -9999, px: -9999, py: -9999, vx: 0, vy: 0, t: 0, down: false };
+  (function trackFieldPointer() {
+    const move = (cx, cy) => {
+      const now = performance.now();
+      const dt = Math.max(8, now - FieldPtr.t) / 1000;
+      if (now - FieldPtr.t < 140 && FieldPtr.x > -9000) {
+        FieldPtr.vx = FieldPtr.vx * 0.45 + ((cx - FieldPtr.x) / dt) * 0.55;
+        FieldPtr.vy = FieldPtr.vy * 0.45 + ((cy - FieldPtr.y) / dt) * 0.55;
+      } else { FieldPtr.vx = 0; FieldPtr.vy = 0; FieldPtr.px = cx; FieldPtr.py = cy; }
+      FieldPtr.x = cx; FieldPtr.y = cy; FieldPtr.t = now;
+      (window.FX_ENGINE.fields || []).forEach((f) => f.kick());
+    };
+    window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') move(e.clientX, e.clientY); }, { passive: true });
+    window.addEventListener('touchstart', (e) => { FieldPtr.t = 0; const t = e.touches[0]; move(t.clientX, t.clientY); }, { passive: true });
+    window.addEventListener('touchmove', (e) => { const t = e.touches[0]; move(t.clientX, t.clientY); }, { passive: true });
+    const leave = () => { FieldPtr.x = -9999; FieldPtr.px = -9999; FieldPtr.vx = 0; FieldPtr.vy = 0; };
+    window.addEventListener('touchend', () => setTimeout(leave, 80), { passive: true });
+    document.addEventListener('mouseleave', leave);
+  })();
+
   class PopcornField {
-    constructor(canvas, host) {
+    /**
+     * @param opts { count, mobileCount, min, max, alpha:[a,b], spread:'top'|'all', strength }
+     */
+    constructor(canvas, host, opts = {}) {
       this.canvas = canvas;
       this.host = host;
+      this.o = Object.assign({ count: 120, mobileCount: 70, min: 12, max: 34, alpha: [0.2, 0.75], spread: 'top', strength: 1 }, opts);
       this.ctx = canvas.getContext('2d');
-      this.sprites = buildSprites();
+      this.k = kernels();
       this.ps = [];
-      this.ptr = { x: -9999, y: -9999, vx: 0, vy: 0, t: 0 };
-      this.active = true;
-      this.visible = true;
+      this.active = false;
+      this.visible = false;
       this.running = false;
       this.t = 0;
       this.loop = this.loop.bind(this);
       this.resize();
       this.spawn();
       new ResizeObserver(() => this.resize()).observe(host);
-      new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; this.kick(); }, { threshold: 0.02 }).observe(host);
-
-      const local = (cx, cy) => { const r = this.canvas.getBoundingClientRect(); return [cx - r.left, cy - r.top]; };
-      const track = (cx, cy) => {
-        const [x, y] = local(cx, cy);
-        const now = performance.now();
-        const dt = Math.max(8, now - this.ptr.t) / 1000;
-        if (now - this.ptr.t < 120) {
-          this.ptr.vx = this.ptr.vx * 0.5 + ((x - this.ptr.x) / dt) * 0.5;
-          this.ptr.vy = this.ptr.vy * 0.5 + ((y - this.ptr.y) / dt) * 0.5;
-        } else { this.ptr.vx = 0; this.ptr.vy = 0; }
-        this.ptr.x = x; this.ptr.y = y; this.ptr.t = now;
-        this.kick();
-      };
-      host.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') track(e.clientX, e.clientY); }, { passive: true });
-      host.addEventListener('touchstart', (e) => { const t = e.touches[0]; this.ptr.t = 0; track(t.clientX, t.clientY); }, { passive: true });
-      host.addEventListener('touchmove', (e) => { const t = e.touches[0]; track(t.clientX, t.clientY); }, { passive: true });
-      host.addEventListener('pointerleave', () => { this.ptr.x = -9999; }, { passive: true });
-      host.addEventListener('touchend', () => { setTimeout(() => { this.ptr.x = -9999; }, 60); }, { passive: true });
+      new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; this.kick(); }, { threshold: 0.01 }).observe(host);
     }
 
     resize() {
       const r = this.host.getBoundingClientRect();
-      this.dpr = Math.min(window.devicePixelRatio || 1, COARSE ? 1.5 : 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, COARSE ? 1.75 : 2);
       this.w = Math.max(1, r.width); this.h = Math.max(1, r.height);
       this.canvas.width = Math.round(this.w * this.dpr);
       this.canvas.height = Math.round(this.h * this.dpr);
-      // as "casas" das pipocas são calculadas para o tamanho real da tela
       if (this.ps.length && (Math.abs((this.aw || 0) - this.w) > 40 || Math.abs((this.ah || 0) - this.h) > 120)) {
         const first = !this.aw || this.aw < 50;
-        this.reanchor();
-        if (first) this.ps.forEach((p) => { p.x = p.ax; p.y = -rand(30, this.h * 0.9); p.vx = rand(-40, 40); p.vy = 0; });
+        this.ps.forEach((p) => this.anchor(p));
+        if (first) this.ps.forEach((p) => { p.x = p.ax + rand(-30, 30); p.y = p.ay - this.h * rand(0.6, 1.2); p.vx = 0; p.vy = rand(0, 200); });
       }
       if (this.ps.length) this.draw();
     }
 
     anchor(p) {
-      // mais densas no alto (onde a abertura tem espaço livre), algumas espalhadas
       this.aw = this.w; this.ah = this.h;
-      p.ax = rand(0.03, 0.97) * this.w;
-      p.ay = (Math.random() < 0.72 ? Math.pow(Math.random(), 1.3) * 0.55 + 0.03 : rand(0.55, 0.98)) * this.h;
+      p.ax = rand(-0.03, 1.03) * this.w;
+      p.ay = this.o.spread === 'top'
+        ? (Math.random() < 0.72 ? Math.pow(Math.random(), 1.3) * 0.55 + 0.03 : rand(0.55, 0.98)) * this.h
+        : rand(-0.03, 1.03) * this.h;
     }
 
     spawn() {
-      const n = REDUCED ? 30 : COARSE ? 80 : 130;
+      const n = REDUCED ? Math.round(this.o.mobileCount * 0.4) : COARSE ? this.o.mobileCount : this.o.count;
       for (let i = 0; i < n; i++) {
+        const depth = Math.random();
         const p = {
-          x: 0, y: 0, vx: rand(-40, 40), vy: 0, rot: rand(0, 6.28), vr: rand(-1, 1),
-          depth: rand(0.45, 1), phase: rand(0, 6.28), sprite: this.sprites[i % this.sprites.length],
+          x: 0, y: 0, vx: 0, vy: 0, rot: rand(0, 6.28), vr: rand(-0.4, 0.4),
+          depth, phase: rand(0, 6.28), drift: rand(0.4, 1),
+          size: this.o.min + (this.o.max - this.o.min) * Math.pow(depth, 1.6) * rand(0.85, 1.1),
+          soft: depth > 0.86 || depth < 0.16,
+          sprite: (i % 7),
         };
-        p.size = rand(13, 30) * (0.6 + p.depth * 0.5);
         this.anchor(p);
-        p.x = p.ax; p.y = -rand(30, this.h * 0.9); // entram caindo
+        p.x = p.ax; p.y = p.ay;
         this.ps.push(p);
       }
-      this.ps.sort((a, b) => a.depth - b.depth); // as de trás desenhadas primeiro
-      this.kick();
+      this.ps.sort((a, b) => a.depth - b.depth);
     }
-
-    reanchor() { this.ps.forEach((p) => this.anchor(p)); this.kick(); }
 
     setActive(on) { this.active = on; if (on) { this.resize(); this.kick(); } }
 
@@ -373,16 +440,16 @@
       if (!this.active || !this.visible) return;
       const r = this.canvas.getBoundingClientRect();
       const x = cx - r.left, y = cy - r.top;
-      if (y < -50 || y > this.h + 50) return;
-      const R = COARSE ? 230 : 300, R2 = R * R;
+      if (x < -60 || y < -60 || x > this.w + 60 || y > this.h + 60) return;
+      const R = (COARSE ? 240 : 320) * this.o.strength, R2 = R * R;
       for (const p of this.ps) {
         const dx = p.x - x, dy = p.y - y, d2 = dx * dx + dy * dy;
         if (d2 > R2) continue;
         const d = Math.sqrt(d2) || 1;
-        const f = (1 - d / R) * 1900 * power * (0.6 + p.depth * 0.6);
+        const f = (1 - d / R) * 2100 * power * (0.5 + p.depth * 0.8);
         p.vx += (dx / d) * f;
-        p.vy += (dy / d) * f - f * 0.35;
-        p.vr += rand(-14, 14);
+        p.vy += (dy / d) * f - f * 0.3;
+        p.vr += rand(-16, 16) * (1 - d / R);
       }
       this.kick();
     }
@@ -391,46 +458,70 @@
       const dt = Math.min(0.033, (now - this.last) / 1000);
       this.last = now;
       this.t += dt;
-      const { ptr } = this;
-      const R = COARSE ? 95 : 120, R2 = R * R;
-      const pSpeed = Math.hypot(ptr.vx, ptr.vy);
-      let energy = 0;
+      const r = this.canvas.getBoundingClientRect();
+      // segmento percorrido pelo ponteiro neste frame (coordenadas locais)
+      const live = FieldPtr.x > -9000 && now - FieldPtr.t < 250;
+      const ax = FieldPtr.px - r.left, ay = FieldPtr.py - r.top;
+      const bx = FieldPtr.x - r.left, by = FieldPtr.y - r.top;
+      const sx = bx - ax, sy = by - ay, sl2 = sx * sx + sy * sy || 1;
+      const speed = Math.hypot(FieldPtr.vx, FieldPtr.vy);
+      const S = this.o.strength;
+      const R = (COARSE ? 100 : 130) * S + Math.min(90, speed * 0.04); // rastro mais largo quanto mais rápido
+      const R2 = R * R;
+
       for (const p of this.ps) {
-        const k = 5 + p.depth * 4;                       // mola de volta pra casa
-        const ty = p.ay + Math.sin(this.t * 0.8 + p.phase) * 7 * p.depth; // flutuação
-        const tx = p.ax + Math.cos(this.t * 0.6 + p.phase) * 5 * p.depth;
+        // flutuação + mola para casa
+        const k = 3.5 + p.depth * 3;
+        const tx = p.ax + Math.cos(this.t * 0.5 * p.drift + p.phase) * 10 * p.drift;
+        const ty = p.ay + Math.sin(this.t * 0.7 * p.drift + p.phase) * 14 * p.drift;
         p.vx += (tx - p.x) * k * dt;
         p.vy += (ty - p.y) * k * dt;
-        const dx = p.x - ptr.x, dy = p.y - ptr.y, d2 = dx * dx + dy * dy;
-        if (d2 < R2) {
-          const d = Math.sqrt(d2) || 1, f = 1 - d / R;
-          p.vx += (dx / d) * f * 2600 * dt + ptr.vx * f * 0.09;   // empurra + momentum do gesto
-          p.vy += (dy / d) * f * 2600 * dt + ptr.vy * f * 0.09;
-          p.vr += (ptr.vx * 0.0015 + (dx > 0 ? 1 : -1) * 0.4) * f;
+
+        if (live) {
+          // ponto mais próximo do segmento do ponteiro
+          let u = ((p.x - ax) * sx + (p.y - ay) * sy) / sl2;
+          u = u < 0 ? 0 : u > 1 ? 1 : u;
+          const cx = ax + sx * u, cy = ay + sy * u;
+          const dx = p.x - cx, dy = p.y - cy, d2 = dx * dx + dy * dy;
+          if (d2 < R2) {
+            const d = Math.sqrt(d2) || 1, f = 1 - d / R, w = 0.55 + p.depth * 0.7;
+            // 1) deslocamento: abre caminho para o cursor
+            p.vx += (dx / d) * f * 2400 * S * w * dt;
+            p.vy += (dy / d) * f * 2400 * S * w * dt;
+            // 2) arrasto do ar: herda a velocidade do gesto
+            p.vx += FieldPtr.vx * f * 0.11 * S * w;
+            p.vy += FieldPtr.vy * f * 0.11 * S * w;
+            // 3) turbulência: redemoinho perpendicular ao movimento
+            const side = Math.sign(sx * dy - sy * dx) || 1;
+            p.vx += -FieldPtr.vy * side * f * 0.035 * S;
+            p.vy += FieldPtr.vx * side * f * 0.035 * S;
+            // 4) giro proporcional à velocidade
+            p.vr += side * f * Math.min(30, speed * 0.006) * w;
+          }
         }
-        const damp = Math.pow(0.12, dt);                  // amortecimento
-        p.vx *= damp; p.vy *= damp; p.vr *= Math.pow(0.35, dt);
+        const damp = Math.pow(0.16, dt);
+        p.vx *= damp; p.vy *= damp; p.vr *= Math.pow(0.4, dt);
         p.x += p.vx * dt; p.y += p.vy * dt;
-        p.rot += (p.vr + Math.sin(this.t + p.phase) * 0.15) * dt;
-        energy += Math.abs(p.vx) + Math.abs(p.vy);
+        p.rot += (p.vr + Math.sin(this.t * 0.6 + p.phase) * 0.12) * dt;
       }
-      ptr.vx *= 0.85; ptr.vy *= 0.85;
+      FieldPtr.px = FieldPtr.x; FieldPtr.py = FieldPtr.y;
+      FieldPtr.vx *= 0.82; FieldPtr.vy *= 0.82;
       this.draw();
-      // dorme quando tudo assentou e ninguém está mexendo (sem gastar bateria)
-      const idle = performance.now() - ptr.t > 2500 && energy / this.ps.length < 2.5;
-      if (this.active && this.visible && !idle) requestAnimationFrame(this.loop);
+      // sempre animando enquanto estiver visível (flutuação contínua)
+      if (this.active && this.visible) requestAnimationFrame(this.loop);
       else this.running = false;
     }
 
     draw() {
-      const ctx = this.ctx, dpr = this.dpr;
+      const ctx = this.ctx, dpr = this.dpr, [a0, a1] = this.o.alpha;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, this.w, this.h);
       for (const p of this.ps) {
-        ctx.globalAlpha = 0.18 + p.depth * 0.55;
+        ctx.globalAlpha = a0 + (a1 - a0) * (p.depth < 0.16 ? p.depth * 2 : p.depth);
+        const img = (p.soft ? this.k.soft : this.k.sharp)[p.sprite];
         const c = Math.cos(p.rot) * dpr, s = Math.sin(p.rot) * dpr;
         ctx.setTransform(c, s, -s, c, p.x * dpr, p.y * dpr);
-        ctx.drawImage(p.sprite, -p.size / 2, -p.size / 2, p.size, p.size);
+        ctx.drawImage(img, -p.size / 2, -p.size / 2, p.size, p.size);
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalAlpha = 1;
@@ -676,11 +767,18 @@
     genie: null,
     momentum: null,
     field: null,
+    authField: null,
+    fields: [],
     init() {
       const canvas = document.getElementById('popcorn-canvas');
       if (canvas) this.popcorn = new PopcornPhysics(canvas);
       const fc = document.getElementById('popcorn-field');
-      if (fc && 'ResizeObserver' in window) this.field = new PopcornField(fc, fc.parentElement);
+      if ('ResizeObserver' in window) {
+        if (fc) this.field = new PopcornField(fc, fc.parentElement, { count: 110, mobileCount: 60, min: 14, max: 40, alpha: [0.14, 0.72], spread: 'top' });
+        const ac = document.getElementById('popcorn-auth');
+        if (ac) this.authField = new PopcornField(ac, ac.parentElement, { count: 74, mobileCount: 40, min: 40, max: COARSE ? 112 : 170, alpha: [0.45, 1], spread: 'all', strength: 1.3 });
+        this.fields = [this.field, this.authField].filter(Boolean);
+      }
       this.genie = new GenieScroll();
       this.momentum = new ClickMomentum();
     },

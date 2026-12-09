@@ -932,11 +932,14 @@ function showApp(signedIn) {
     document.body.dataset.view = 'auth';
     document.documentElement.classList.remove('snap');
     const G = FXE().genie; if (G) G.setActive(false);
+    if (FXE().field) FXE().field.setActive(false);
+    if (FXE().authField) FXE().authField.setActive(true);
     let code = null; try { code = localStorage.getItem(PENDING_KEY); } catch { /* ok */ }
     Auth.showInviteBanner(null);
     if (code) Cloud.getInvite(code).then((inv) => Auth.showInviteBanner(inv)).catch(() => Auth.showInviteBanner({ fromName: 'Alguém' }));
     return;
   }
+  if (FXE().authField) FXE().authField.setActive(false);
   if (!booted) { booted = true; Home.reset(); }
   Router.current = null;
   Router.go(Router.fromHash());
