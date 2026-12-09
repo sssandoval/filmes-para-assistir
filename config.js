@@ -13,6 +13,7 @@ export const CONFIG = {
   tmdbKey: '56250888c87925a42ebe8b69b3c51992',
   // primeiro que responder é usado (os modelos 2.x já foram desativados pelo Google)
   geminiModels: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
-  // App Check (reCAPTCHA Enterprise): preencher depois do deploy na Vercel
-  recaptchaSiteKey: '',
+  // App Check: chave do reCAPTCHA criada para filmes-para-assistir.vercel.app
+  recaptchaSiteKey: '6Lc8lEMuAAAAAORMkEAWZaVIt1KhSRSuT7tlpQGi',
+  recaptchaType: 'enterprise', // 'enterprise' ou 'v3'
 };

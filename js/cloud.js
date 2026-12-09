@@ -15,9 +15,10 @@ const app = initializeApp(CONFIG.firebase);
 
 // App Check (opcional até o deploy): protege a cota do Gemini
 if (CONFIG.recaptchaSiteKey) {
-  import('https://www.gstatic.com/firebasejs/12.7.0/firebase-app-check.js').then(({ initializeAppCheck, ReCaptchaEnterpriseProvider }) => {
-    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(CONFIG.recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
-  }).catch(() => {});
+  import('https://www.gstatic.com/firebasejs/12.7.0/firebase-app-check.js').then(({ initializeAppCheck, ReCaptchaEnterpriseProvider, ReCaptchaV3Provider }) => {
+    const Provider = CONFIG.recaptchaType === 'v3' ? ReCaptchaV3Provider : ReCaptchaEnterpriseProvider;
+    initializeAppCheck(app, { provider: new Provider(CONFIG.recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
+  }).catch((e) => console.warn('App Check', e));
 }
 
 const auth = getAuth(app);
