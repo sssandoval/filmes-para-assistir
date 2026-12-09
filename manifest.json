@@ -1,0 +1,24 @@
+{
+  "name": "Filmes para Assistir",
+  "short_name": "Filmes",
+  "description": "Um filme por tela, recap da semana e o merge que encontra o filme para duas pessoas.",
+  "lang": "pt-BR",
+  "id": "./",
+  "start_url": "./index.html#home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c0b09",
+  "theme_color": "#0c0b09",
+  "categories": ["entertainment", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Recap da Semana", "url": "./index.html#recap", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Movie Merge", "url": "./index.html#merge", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// Filmes para Assistir — regras do Firestore
+// Cada pessoa só escreve nos próprios dados. O parceiro (mesmo casal) pode LER
+// seus vistos e sua lista. Casal só nasce de um convite válido.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function couple(cid) { return get(/databases/$(database)/documents/couples/$(cid)).data; }
+    function coupleAfter(cid) { return getAfter(/databases/$(database)/documents/couples/$(cid)).data; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    function isPartner(uid) {
+      let cid = get(/databases/$(database)/documents/users/$(me())).data.coupleId;
+      return cid is string && couple(cid).members.hasAll([me(), uid]);
+    }
+    // entrar num casal: só se o documento do casal (criado na mesma transação) tiver os dois
+    function joining(uid) {
+      return resource.data.coupleId == null
+        && request.resource.data.coupleId is string
+        && coupleAfter(request.resource.data.coupleId).members.hasAll([uid, me()]);
+    }
+    // o parceiro pode desfazer o casal dos dois
+    function partnerLeaving(uid) {
+      return request.resource.data.coupleId == null
+        && resource.data.coupleId is string
+        && couple(resource.data.coupleId).members.hasAll([uid, me()]);
+    }
+    function validProfile() {
+      return request.resource.data.keys().hasOnly(['name', 'coupleId', 'createdAt', 'photo'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 40;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow delete: if signedIn() && uid == me();
+      allow create: if signedIn() && uid == me() && validProfile() && request.resource.data.coupleId == null;
+      allow update: if signedIn() && (
+        (uid == me() && validProfile()
+          && (!changed().hasAny(['coupleId']) || joining(uid) || request.resource.data.coupleId == null))
+        || (uid != me() && changed().hasOnly(['coupleId']) && (joining(uid) || partnerLeaving(uid)))
+      );
+
+      // vistos e "quero ver"
+      match /{list}/{movieId} {
+        allow read: if signedIn() && (uid == me() || isPartner(uid));
+        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist'];
+      }
+    }
+
+    match /invites/{code} {
+      // abrir um convite pelo link mostra quem convidou, mesmo antes do login
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.from == me()
+        && request.resource.data.status == 'open'
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'status', 'createdAt']);
+      allow update: if signedIn()
+        && resource.data.status == 'open'
+        && resource.data.from != me()
+        && changed().hasOnly(['status', 'usedBy', 'usedAt'])
+        && request.resource.data.status == 'used'
+        && request.resource.data.usedBy == me();
+      allow delete: if signedIn() && resource.data.from == me();
+    }
+
+    // o id do casal é o código do convite que o originou
+    match /couples/{cid} {
+      allow read: if signedIn() && me() in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.members.size() == 2
+        && request.resource.data.members[1] == me()
+        && request.resource.data.members[0] != me()
+        && get(/databases/$(database)/documents/invites/$(cid)).data.status == 'open'
+        && get(/databases/$(database)/documents/invites/$(cid)).data.from == request.resource.data.members[0];
+      allow update: if signedIn() && me() in resource.data.members
+        && changed().hasOnly(['picks', 'lastMerge', 'updatedAt']);
+      allow delete: if signedIn() && me() in resource.data.members;
+
+      // lista do casal e histórico de merges
+      match /{sub}/{docId} {
+        allow read, write: if signedIn() && me() in couple(cid).members;
+      }
+    }
+  }
+}

@@ -1,0 +1,260 @@
+// Firebase — login, perfil, convites, casal, sincronização em tempo real e IA (AI Logic)
+import { CONFIG } from '../config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  signOut, updateProfile, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup,
+} from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc,
+  updateDoc, deleteDoc, collection, onSnapshot, runTransaction, writeBatch, addDoc,
+} from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js';
+import { snapshot } from './tmdb.js';
+
+const app = initializeApp(CONFIG.firebase);
+
+// App Check (opcional até o deploy): protege a cota do Gemini
+if (CONFIG.recaptchaSiteKey) {
+  import('https://www.gstatic.com/firebasejs/12.7.0/firebase-app-check.js').then(({ initializeAppCheck, ReCaptchaEnterpriseProvider }) => {
+    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(CONFIG.recaptchaSiteKey), isTokenAutoRefreshEnabled: true });
+  }).catch(() => {});
+}
+
+const auth = getAuth(app);
+auth.languageCode = 'pt';
+let db;
+try {
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch {
+  db = initializeFirestore(app, {});
+}
+
+/* ---------- estado + eventos ---------- */
+const listeners = new Set();
+export const state = {
+  ready: false,
+  user: null,
+  profile: null,
+  couple: null,
+  partner: null,
+  partnerId: null,
+  my: { watched: new Map(), watchlist: new Map() },
+  their: { watched: new Map(), watchlist: new Map() },
+  coupleList: new Map(),
+};
+export const on = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const emit = (what) => listeners.forEach((fn) => fn(what));
+
+let unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null };
+let authPending = false;   // emite 'auth' uma vez a cada login/logout
+let signingUpName = null; // evita corrida entre o cadastro e a criação automática do perfil
+const off = (u) => { if (Array.isArray(u)) u.forEach((f) => f && f()); else if (u) u(); };
+
+const mapFrom = (snap) => {
+  const m = new Map();
+  snap.forEach((d) => m.set(d.id, d.data()));
+  return m;
+};
+
+onAuthStateChanged(auth, async (user) => {
+  off(unsubs.profile); off(unsubs.my); off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList);
+  unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null };
+  Object.assign(state, { user, profile: null, couple: null, partner: null, partnerId: null });
+  state.my = { watched: new Map(), watchlist: new Map() };
+  state.their = { watched: new Map(), watchlist: new Map() };
+  state.coupleList = new Map();
+
+  if (!user) { state.ready = true; emit('auth'); return; }
+  authPending = true;
+
+  // garante o perfil (contas Google entram sem passar pelo cadastro)
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, { name: cleanName(signingUpName || user.displayName || user.email.split('@')[0]), coupleId: null, createdAt: Date.now() });
+    }
+  } catch (e) { console.warn('perfil', e); }
+
+  unsubs.profile = onSnapshot(ref, (s) => {
+    const prev = state.profile && state.profile.coupleId;
+    state.profile = s.data() || null;
+    if (authPending && state.profile) { authPending = false; state.ready = true; emit('auth'); }
+    emit('profile');
+    const cid = state.profile && state.profile.coupleId;
+    if (cid !== prev) watchCouple(cid);
+  });
+  unsubs.my = ['watched', 'watchlist'].map((list) =>
+    onSnapshot(collection(db, 'users', user.uid, list), (s) => { state.my[list] = mapFrom(s); emit('my'); }));
+});
+
+function watchCouple(cid) {
+  off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList);
+  unsubs.couple = null; unsubs.partner = []; unsubs.coupleList = null;
+  state.couple = null; state.partner = null; state.partnerId = null;
+  state.their = { watched: new Map(), watchlist: new Map() };
+  state.coupleList = new Map();
+  if (!cid) { emit('couple'); return; }
+
+  unsubs.couple = onSnapshot(doc(db, 'couples', cid), (s) => {
+    state.couple = s.exists() ? { id: s.id, ...s.data() } : null;
+    const pid = state.couple ? state.couple.members.find((m) => m !== state.user.uid) : null;
+    if (pid && pid !== state.partnerId) {
+      state.partnerId = pid;
+      off(unsubs.partner);
+      unsubs.partner = [
+        onSnapshot(doc(db, 'users', pid), (p) => { state.partner = { id: pid, ...p.data() }; emit('couple'); }),
+        ...['watched', 'watchlist'].map((list) =>
+          onSnapshot(collection(db, 'users', pid, list), (x) => { state.their[list] = mapFrom(x); emit('their'); }, () => {})),
+      ];
+    }
+    emit('couple');
+  }, () => { state.couple = null; emit('couple'); });
+
+  unsubs.coupleList = onSnapshot(collection(db, 'couples', cid, 'watchlist'), (s) => {
+    state.coupleList = mapFrom(s); emit('coupleList');
+  }, () => {});
+}
+
+/* ---------- autenticação ---------- */
+const cleanName = (n) => String(n || '').trim().slice(0, 40) || 'Sem nome';
+
+export async function signUp(name, email, password) {
+  signingUpName = cleanName(name);
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    await updateProfile(cred.user, { displayName: signingUpName });
+    return cred.user;
+  } finally { setTimeout(() => { signingUpName = null; }, 5000); }
+}
+export const signIn = (email, password) => signInWithEmailAndPassword(auth, email, password);
+export const signInGoogle = () => signInWithPopup(auth, new GoogleAuthProvider());
+export const resetPassword = (email) => sendPasswordResetEmail(auth, email);
+export const logout = () => signOut(auth);
+export async function rename(name) {
+  await updateDoc(doc(db, 'users', state.user.uid), { name: cleanName(name) });
+  await updateProfile(state.user, { displayName: cleanName(name) });
+}
+
+export function authErrorMessage(e) {
+  const code = (e && e.code) || '';
+  return ({
+    'auth/invalid-email': 'E-mail inválido.',
+    'auth/missing-password': 'Digite a senha.',
+    'auth/weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
+    'auth/email-already-in-use': 'Já existe uma conta com esse e-mail. Tente entrar.',
+    'auth/invalid-credential': 'E-mail ou senha incorretos.',
+    'auth/wrong-password': 'E-mail ou senha incorretos.',
+    'auth/user-not-found': 'Não existe conta com esse e-mail.',
+    'auth/too-many-requests': 'Muitas tentativas. Espere um pouco e tente de novo.',
+    'auth/popup-closed-by-user': 'Login cancelado.',
+    'auth/operation-not-allowed': 'Esse tipo de login não está ativado no Firebase.',
+    'auth/unauthorized-domain': 'Este endereço não está autorizado no Firebase (Authentication → Configurações → Domínios autorizados).',
+    'auth/network-request-failed': 'Sem conexão com a internet.',
+  })[code] || 'Não deu certo: ' + (e && e.message ? e.message : code);
+}
+
+/* ---------- listas pessoais ---------- */
+const myCol = (list) => collection(db, 'users', state.user.uid, list);
+export async function markWatched(movie, watchedAt = Date.now()) {
+  await setDoc(doc(myCol('watched'), movie.id), { movie: snapshot(movie), watchedAt });
+  if (state.my.watchlist.has(movie.id)) await deleteDoc(doc(myCol('watchlist'), movie.id));
+}
+export const unmarkWatched = (id) => deleteDoc(doc(myCol('watched'), id));
+export const addWatchlist = (movie) => setDoc(doc(myCol('watchlist'), movie.id), { movie: snapshot(movie), addedAt: Date.now() });
+export const removeWatchlist = (id) => deleteDoc(doc(myCol('watchlist'), id));
+
+/* ---------- lista do casal ---------- */
+export async function addCoupleList(movie) {
+  if (!state.couple) throw new Error('sem casal');
+  await setDoc(doc(db, 'couples', state.couple.id, 'watchlist', movie.id), {
+    movie: snapshot(movie), addedAt: Date.now(), addedBy: state.user.uid,
+  });
+}
+export const removeCoupleList = (id) => deleteDoc(doc(db, 'couples', state.couple.id, 'watchlist', id));
+
+/* ---------- convites e casal ---------- */
+const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem 0/O/1/I
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHA[b % ALPHA.length]).join('');
+
+export async function createInvite() {
+  const code = newCode();
+  await setDoc(doc(db, 'invites', code), {
+    from: state.user.uid, fromName: state.profile.name, status: 'open', createdAt: Date.now(),
+  });
+  return code;
+}
+
+export async function getInvite(code) {
+  const s = await getDoc(doc(db, 'invites', code.toUpperCase()));
+  return s.exists() ? { code: s.id, ...s.data() } : null;
+}
+
+export async function acceptInvite(rawCode) {
+  const code = rawCode.trim().toUpperCase();
+  const me = state.user.uid;
+  if (state.profile && state.profile.coupleId) throw new Error('Você já faz parte de um casal.');
+  await runTransaction(db, async (tx) => {
+    const invRef = doc(db, 'invites', code);
+    const inv = await tx.get(invRef);
+    if (!inv.exists()) throw new Error('Convite não encontrado. Confira o código.');
+    const d = inv.data();
+    if (d.status !== 'open') throw new Error('Esse convite já foi usado.');
+    if (d.from === me) throw new Error('Esse convite é seu. Envie para o seu par.');
+    const fromRef = doc(db, 'users', d.from);
+    const fromUser = await tx.get(fromRef);
+    if (fromUser.exists() && fromUser.data().coupleId) throw new Error(`${d.fromName} já está em um casal.`);
+    tx.set(doc(db, 'couples', code), {
+      members: [d.from, me],
+      names: { [d.from]: d.fromName, [me]: state.profile.name },
+      createdAt: Date.now(),
+    });
+    tx.update(invRef, { status: 'used', usedBy: me, usedAt: Date.now() });
+    tx.update(doc(db, 'users', me), { coupleId: code });
+    tx.update(fromRef, { coupleId: code });
+  });
+}
+
+export async function leaveCouple() {
+  const c = state.couple;
+  if (!c) return;
+  const batch = writeBatch(db);
+  c.members.forEach((uid) => batch.update(doc(db, 'users', uid), { coupleId: null }));
+  batch.delete(doc(db, 'couples', c.id));
+  await batch.commit();
+}
+
+/* ---------- merge compartilhado ---------- */
+export async function setPick(uid, movie) {
+  if (!state.couple) return;
+  await updateDoc(doc(db, 'couples', state.couple.id), { [`picks.${uid}`]: movie ? snapshot(movie) : null, updatedAt: Date.now() });
+}
+export async function saveMerge(result) {
+  if (!state.couple) return;
+  const lastMerge = { ...result, by: state.user.uid, at: Date.now() };
+  await updateDoc(doc(db, 'couples', state.couple.id), { lastMerge, updatedAt: Date.now() });
+  addDoc(collection(db, 'couples', state.couple.id, 'merges'), lastMerge).catch(() => {});
+}
+
+/* ---------- IA (Firebase AI Logic → Gemini) ---------- */
+let aiMod = null;
+export async function askGemini(prompt, schemaBuilder) {
+  if (!aiMod) aiMod = await import('https://www.gstatic.com/firebasejs/12.7.0/firebase-ai.js');
+  const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = aiMod;
+  const ai = getAI(app, { backend: new GoogleAIBackend() });
+  let lastErr;
+  for (const model of CONFIG.geminiModels) {
+    try {
+      const m = getGenerativeModel(ai, {
+        model,
+        generationConfig: { responseMimeType: 'application/json', responseSchema: schemaBuilder(Schema), temperature: 0.7 },
+      });
+      const res = await m.generateContent(prompt);
+      return JSON.parse(res.response.text());
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+// acesso para depuração/limpeza
+export { db, auth };

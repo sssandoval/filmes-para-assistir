@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Filmes para Assistir</title>
+  <meta name="description" content="Filmes para Assistir: um filme por tela, recap da semana e o merge que encontra o filme para o casal.">
+
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0c0b09">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Filmes">
+  <meta name="application-name" content="Filmes para Assistir">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
+  <link rel="preconnect" href="https://api.themoviedb.org" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="booting" data-view="auth">
+  <canvas id="popcorn-canvas" aria-hidden="true"></canvas>
+
+  <div class="splash" aria-hidden="true"><span class="logo"><span class="logo__a">Filmes</span> <span class="logo__b">para assistir</span></span></div>
+
+  <header class="topbar">
+    <a href="#home" class="logo" aria-label="Filmes para Assistir — início">
+      <span class="logo__a">Filmes</span> <span class="logo__b">para assistir</span>
+    </a>
+    <nav class="topnav" aria-label="Navegação principal">
+      <a href="#home" class="topnav__link" data-tab="home">Catálogo</a>
+      <a href="#recap" class="topnav__link" data-tab="recap">Recap</a>
+      <a href="#merge" class="topnav__link" data-tab="merge">Merge</a>
+      <a href="#list" class="topnav__link" data-tab="list">Minha lista <span class="nbadge" id="list-badge" hidden>0</span></a>
+    </nav>
+    <button class="me-btn" id="me-btn" type="button" aria-label="Sua conta e convites">··</button>
+  </header>
+
+  <div class="feed-counter" id="feed-counter" aria-hidden="true"></div>
+
+  <main id="app">
+    <!-- ================= LOGIN ================= -->
+    <section class="view" data-view="auth" id="view-auth" aria-label="Entrar">
+      <div class="auth">
+        <div class="auth__brand">
+          <p class="kicker">Para ver a dois</p>
+          <h1 class="intro__title">Filmes<br><em>para assistir</em></h1>
+          <p class="intro__lede">Marque o que viu, veja o que seu par anda assistindo e deixe o merge escolher o filme da noite.</p>
+        </div>
+        <div class="auth__card">
+          <p class="auth__invite" id="auth-invite" hidden></p>
+          <div class="seg" id="auth-tabs">
+            <button class="seg__btn is-active" data-mode="login" type="button">Entrar</button>
+            <button class="seg__btn" data-mode="signup" type="button">Criar conta</button>
+          </div>
+          <form id="auth-form" class="auth__form" novalidate>
+            <label class="field" id="auth-name-row" hidden>
+              <span>Seu nome</span>
+              <input id="auth-name" type="text" autocomplete="nickname" maxlength="40" placeholder="Como seu par vai te ver">
+            </label>
+            <label class="field">
+              <span>E-mail</span>
+              <input id="auth-email" type="email" autocomplete="email" inputmode="email" required>
+            </label>
+            <label class="field">
+              <span>Senha</span>
+              <input id="auth-password" type="password" autocomplete="current-password" minlength="6" required>
+            </label>
+            <p class="auth__error" id="auth-error" role="alert" hidden></p>
+            <button class="btn btn--primary btn--block" id="auth-submit" type="submit" data-own-pop><span>Entrar</span></button>
+            <button class="btn btn--block" id="auth-google" type="button" data-own-pop>Continuar com Google</button>
+            <button class="btn btn--link" id="auth-forgot" type="button">Esqueci a senha</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CATÁLOGO ================= -->
+    <section class="view" data-view="home" id="view-home" aria-label="Catálogo">
+      <div class="intro">
+        <canvas id="popcorn-field" aria-hidden="true"></canvas>
+        <div class="intro__inner">
+          <p class="kicker" data-reveal>Catálogo · sorteado para você agora</p>
+          <h1 class="intro__title" data-reveal>Filmes<br><em>para assistir</em></h1>
+          <p class="intro__lede" data-reveal>Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.</p>
+
+          <div class="finder" data-reveal>
+            <label class="finder__field">
+              <span class="sr-only">Buscar filme</span>
+              <input id="search-input" type="search" inputmode="search" autocomplete="off" placeholder="Buscar um título — Interestelar, Batman…">
+              <button id="search-clear" class="finder__clear" type="button" aria-label="Limpar busca" hidden><i data-lucide="x"></i></button>
+            </label>
+            <p class="search-status" id="search-status" aria-live="polite"></p>
+          </div>
+
+          <div class="chips" id="genre-chips" role="toolbar" aria-label="Filtrar por gênero" data-reveal></div>
+
+          <div class="intro__row" data-reveal>
+            <button class="intro__go" id="intro-go" type="button"><span>Começar a rolar</span><i data-lucide="arrow-down"></i></button>
+            <button class="intro__go" id="intro-shuffle" type="button"><i data-lucide="shuffle"></i><span>Sortear de novo</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="feed" id="catalog-grid"></div>
+    </section>
+
+    <!-- ================= RECAP ================= -->
+    <section class="view" data-view="recap" id="view-recap" aria-label="Recap">
+      <div class="recap">
+        <div class="recap__aside" data-reveal>
+          <p class="kicker">Recap</p>
+          <h1 class="display">Sua temporada<br><em>em filmes</em></h1>
+          <div class="recap__controls" id="recap-controls"></div>
+          <button class="btn btn--primary recap__open" id="recap-open" type="button" data-own-pop><i data-lucide="play"></i><span>Ver recap</span></button>
+          <p class="muted small">Toque à direita para avançar, à esquerda para voltar, segure para pausar.</p>
+          <div class="recap__list" id="recap-list"></div>
+        </div>
+        <div class="stories" id="stories"></div>
+      </div>
+    </section>
+
+    <!-- ================= MERGE ================= -->
+    <section class="view" data-view="merge" id="view-merge" aria-label="Movie Merge">
+      <div class="page-head" data-reveal>
+        <p class="kicker">Sessão para dois</p>
+        <h1 class="display">Movie <em>Merge</em></h1>
+        <p class="muted">Cada um escolhe um filme de que gosta — cada um do seu celular, se quiser. O merge lê enredo, temas, tom e direção dos dois e acha um terceiro filme que agrade ao casal.</p>
+      </div>
+
+      <div id="merge-gate" class="merge-gate" hidden></div>
+
+      <div id="merge-app" hidden>
+        <div class="merge" data-reveal>
+          <div class="merge-slot" data-slot="1" style="--accent:#d8452f">
+            <div class="merge-slot__label"><span class="avatar">EU</span> <span class="merge-slot__name">Você</span></div>
+            <div class="ac">
+              <input class="ac__input" type="search" autocomplete="off" placeholder="Buscar filme…" aria-label="Seu filme">
+              <ul class="ac__list" role="listbox" hidden></ul>
+            </div>
+            <div class="merge-slot__stage"><div class="merge-slot__empty"><span>Nenhum filme escolhido</span></div></div>
+          </div>
+          <div class="merge-slot" data-slot="2" style="--accent:#e0b04a">
+            <div class="merge-slot__label"><span class="avatar">··</span> <span class="merge-slot__name">Seu par</span></div>
+            <div class="ac">
+              <input class="ac__input" type="search" autocomplete="off" placeholder="Buscar filme…" aria-label="Filme do seu par">
+              <ul class="ac__list" role="listbox" hidden></ul>
+            </div>
+            <div class="merge-slot__stage"><div class="merge-slot__empty"><span>Nenhum filme escolhido</span></div></div>
+          </div>
+        </div>
+        <div class="merge__cta" data-reveal>
+          <button class="btn btn--primary btn--xl" id="merge-btn" type="button" data-own-pop disabled><span>Fazer merge</span></button>
+          <p class="muted small" id="merge-hint"></p>
+          <button class="btn btn--link" id="merge-random" type="button" data-own-pop>Sortear um par de filmes</button>
+        </div>
+        <div id="merge-result" class="merge__result" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ================= LISTA ================= -->
+    <section class="view" data-view="list" id="view-list" aria-label="Minha lista">
+      <div class="page-head" data-reveal>
+        <p class="kicker">Sincronizado na nuvem</p>
+        <h1 class="display">Minha <em>lista</em></h1>
+      </div>
+      <div class="stats" id="list-stats"></div>
+      <div class="seg seg--scroll" id="list-tabs" role="tablist"></div>
+      <div class="litems" id="list-items"></div>
+    </section>
+  </main>
+
+  <nav class="bnav" aria-label="Navegação">
+    <a href="#home" class="bnav__item" data-tab="home"><i data-lucide="film"></i><span>Catálogo</span></a>
+    <a href="#recap" class="bnav__item" data-tab="recap"><i data-lucide="calendar-days"></i><span>Recap</span></a>
+    <a href="#merge" class="bnav__item" data-tab="merge"><i data-lucide="users"></i><span>Merge</span></a>
+    <a href="#list" class="bnav__item" data-tab="list"><i data-lucide="bookmark"></i><span>Lista</span><span class="nbadge" id="list-badge-m" hidden>0</span></a>
+  </nav>
+
+  <div class="sheet" id="sheet" aria-hidden="true">
+    <div class="sheet__backdrop" data-close></div>
+    <div class="sheet__panel" role="dialog" aria-modal="true" aria-label="Detalhes">
+      <span class="sheet__handle" aria-hidden="true"></span>
+      <button class="sheet__close btn btn--icon" data-close type="button" aria-label="Fechar"><i data-lucide="x"></i></button>
+      <div id="sheet-content"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+  <script src="animations.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
