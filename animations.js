@@ -776,7 +776,7 @@
       if ('ResizeObserver' in window) {
         if (fc) this.field = new PopcornField(fc, fc.parentElement, { count: 110, mobileCount: 60, min: 14, max: 40, alpha: [0.14, 0.72], spread: 'top' });
         const ac = document.getElementById('popcorn-auth');
-        if (ac) this.authField = new PopcornField(ac, ac.parentElement, { count: 74, mobileCount: 40, min: 40, max: COARSE ? 112 : 170, alpha: [0.45, 1], spread: 'all', strength: 1.3 });
+        if (ac) this.authField = new PopcornField(ac, ac.parentElement, { count: 110, mobileCount: 44, min: 40, max: COARSE ? 112 : 170, alpha: [0.45, 1], spread: 'all', strength: 1.3 });
         this.fields = [this.field, this.authField].filter(Boolean);
       }
       this.genie = new GenieScroll();

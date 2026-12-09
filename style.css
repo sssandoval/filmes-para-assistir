@@ -843,7 +843,7 @@ body.signed-out main { padding-bottom: 0; }
 #view-auth { max-width: none; margin: 0; padding: 0; }
 #view-auth .auth { position: relative; display: block; min-height: 100svh; padding: 0; gap: 0; }
 .auth__stage {
-  position: absolute; inset: 0; z-index: 0; overflow: hidden;
+  position: fixed; inset: 0; z-index: 0; overflow: hidden;
   background: radial-gradient(ellipse at 65% 40%, #1d1a15 0%, #0c0b09 72%);
 }
 #popcorn-auth { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -867,13 +867,13 @@ body.signed-out main { padding-bottom: 0; }
 body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9, .85), rgba(12, 11, 9, 0)); border: 0; }
 
 @media (min-width: 900px) {
-  #view-auth .auth { display: grid; grid-template-columns: minmax(440px, 40%) 1fr; }
+  /* pipocas na tela inteira, atrás do texto e do formulário */
+  #view-auth .auth { display: block; }
+  .auth__stage { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 45%, #1d1a15 0%, #0c0b09 75%); }
   .auth__panel {
-    grid-column: 1; grid-row: 1; min-height: 100svh;
+    min-height: 100svh; max-width: 700px;
     justify-content: center; padding: calc(var(--top-h) + 30px) 56px 48px;
-    background: var(--bg); border-right: 1px solid var(--line);
   }
-  .auth__stage { position: relative; inset: auto; grid-column: 2; grid-row: 1; min-height: 100svh; }
   .auth__card { max-width: 420px; padding: 28px 28px 22px; }
   .auth__brand .intro__title { font-size: clamp(4rem, 7.5vw, 8rem); }
 }
