@@ -49,6 +49,7 @@ const emit = (what) => listeners.forEach((fn) => fn(what));
 let unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null };
 let authPending = false;   // emite 'auth' uma vez a cada login/logout
 let signingUpName = null; // evita corrida entre o cadastro e a criação automática do perfil
+let signingUpPhoto = null; // foto escolhida no cadastro (data URL já reduzida)
 const off = (u) => { if (Array.isArray(u)) u.forEach((f) => f && f()); else if (u) u(); };
 
 const mapFrom = (snap) => {
@@ -73,7 +74,12 @@ onAuthStateChanged(auth, async (user) => {
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
-      await setDoc(ref, { name: cleanName(signingUpName || user.displayName || user.email.split('@')[0]), coupleId: null, createdAt: Date.now() });
+      await setDoc(ref, {
+        name: cleanName(signingUpName || user.displayName || user.email.split('@')[0]),
+        coupleId: null,
+        createdAt: Date.now(),
+        photo: signingUpPhoto || user.photoURL || null, // contas Google já vêm com foto
+      });
     }
   } catch (e) { console.warn('perfil', e); }
 
@@ -120,13 +126,19 @@ function watchCouple(cid) {
 /* ---------- autenticação ---------- */
 const cleanName = (n) => String(n || '').trim().slice(0, 40) || 'Sem nome';
 
-export async function signUp(name, email, password) {
+export async function signUp(name, email, password, photo = null) {
   signingUpName = cleanName(name);
+  signingUpPhoto = photo;
   try {
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     await updateProfile(cred.user, { displayName: signingUpName });
     return cred.user;
-  } finally { setTimeout(() => { signingUpName = null; }, 5000); }
+  } finally { setTimeout(() => { signingUpName = null; signingUpPhoto = null; }, 5000); }
+}
+
+/** Foto de perfil: data URL JPEG pequena (256px) guardada no próprio perfil; null remove */
+export async function setPhoto(dataUrl) {
+  await updateDoc(doc(db, 'users', state.user.uid), { photo: dataUrl || null });
 }
 export const signIn = (email, password) => signInWithEmailAndPassword(auth, email, password);
 export const signInGoogle = () => signInWithPopup(auth, new GoogleAuthProvider());

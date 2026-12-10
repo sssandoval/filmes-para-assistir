@@ -901,3 +901,57 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
   }
   .reel__text { flex: none; }
 }
+
+/* =========================================================================
+   v7 — foto de perfil + lista "quer ver" do par
+   ========================================================================= */
+.me-btn { overflow: hidden; padding: 0; }
+.me-btn img, .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
+.me-btn.has-photo { border-color: var(--text); }
+.avatar { overflow: hidden; }
+
+/* cadastro */
+.photo-pick { display: flex; align-items: center; gap: 14px; }
+.photo-pick__btn {
+  position: relative; flex-shrink: 0; display: grid; place-items: center;
+  width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
+  border: 1px dashed var(--line-2); color: var(--muted); background: rgba(237, 230, 214, .03);
+}
+.photo-pick__btn svg { width: 22px; height: 22px; }
+.photo-pick__btn.has-photo { border-style: solid; border-color: var(--text); }
+.photo-pick__btn img { width: 100%; height: 100%; object-fit: cover; }
+.photo-pick__text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.photo-pick__label { font-weight: 600; font-size: .95rem; }
+.photo-pick__hint { font-size: .78rem; color: var(--muted); }
+.photo-pick__text .btn--link { height: 26px; font-size: .8rem; }
+
+/* conta */
+.account__photo { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.account__avatar {
+  position: relative; flex-shrink: 0; width: 84px; height: 84px; border-radius: 50%; overflow: visible;
+  display: grid; place-items: center; background: var(--bg-3); border: 1px solid var(--line-2);
+  font-family: var(--mono); font-size: 1.3rem;
+}
+.account__avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.account__cam {
+  position: absolute; right: -2px; bottom: -2px; width: 28px !important; height: 28px !important; padding: 6px;
+  border-radius: 50%; background: var(--text); color: var(--bg); stroke-width: 2.2;
+}
+.account__photo-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+
+/* listas do par */
+.litem__when .match { color: var(--gold); font-weight: 500; }
+.litem__actions { flex-wrap: nowrap; }
+@media (max-width: 420px) {
+  .litem__actions .btn--icon { width: 34px; height: 34px; min-height: 34px; }
+  .litem { gap: 10px; }
+}
+@media (max-width: 520px) {
+  .litem { flex-wrap: wrap; align-items: flex-start; row-gap: 8px; }
+  .litem__info { flex: 1 1 0; }
+  .litem__info b { white-space: normal; }
+  .litem__when { white-space: normal; line-height: 1.35; }
+  .litem__actions { width: 100%; padding-left: 56px; justify-content: flex-start; }
+  .litem__actions .btn--icon { width: 38px; height: 34px; min-height: 34px; }
+}
+.litem__info .litem__when .match { font-family: var(--mono); font-size: inherit; line-height: inherit; white-space: normal; overflow: visible; display: inline; }

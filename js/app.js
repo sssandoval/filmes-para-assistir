@@ -102,11 +102,53 @@ function syncActionStates() {
 }
 
 /* =========================================================================
+   FOTO DE PERFIL
+   ========================================================================= */
+const initials = (name) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+/** Conteúdo de um avatar redondo: foto, ou as iniciais quando não há foto */
+function avatarInner(photo, name) {
+  return photo ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : esc(initials(name));
+}
+
+/** Recorta no centro, reduz para 256×256 e devolve JPEG em data URL (~15–30KB) */
+function processPhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(file.type)) { reject(new Error('Escolha um arquivo de imagem.')); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const S = 256, side = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement('canvas');
+      c.width = c.height = S;
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, S, S);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não consegui abrir essa imagem.')); };
+    img.src = url;
+  });
+}
+
+/* =========================================================================
    AUTH
    ========================================================================= */
 const Auth = {
   mode: 'login',
+  photo: null,
   init() {
+    // foto opcional no cadastro
+    const input = $('#auth-photo-input');
+    $('#auth-photo-btn').addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const f = input.files && input.files[0];
+      input.value = '';
+      if (!f) return;
+      try { this.photo = await processPhoto(f); this.renderPhoto(); } catch (err) { this.error(err.message); }
+    });
+    $('#auth-photo-remove').addEventListener('click', () => { this.photo = null; this.renderPhoto(); });
     $('#auth-tabs').addEventListener('click', (e) => {
       const b = e.target.closest('[data-mode]'); if (!b) return;
       this.setMode(b.dataset.mode);
@@ -127,10 +169,19 @@ const Auth = {
     this.mode = m;
     $$('#auth-tabs [data-mode]').forEach((x) => x.classList.toggle('is-active', x.dataset.mode === m));
     $('#auth-name-row').hidden = m !== 'signup';
+    $('#auth-photo-row').hidden = m !== 'signup';
     $('#auth-submit span').textContent = m === 'signup' ? 'Criar conta' : 'Entrar';
     $('#auth-password').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
     $('#auth-forgot').hidden = m === 'signup';
     this.error('');
+  },
+  renderPhoto() {
+    const b = $('#auth-photo-btn');
+    b.innerHTML = this.photo ? `<img src="${this.photo}" alt="Sua foto">` : '<i data-lucide="camera"></i>';
+    b.classList.toggle('has-photo', !!this.photo);
+    $('#auth-photo-label').textContent = this.photo ? 'Ficou ótima. Toque para trocar.' : 'Adicionar foto';
+    $('#auth-photo-remove').hidden = !this.photo;
+    icons();
   },
   error(msg) { const e = $('#auth-error'); e.textContent = msg; e.hidden = !msg; },
   async submit(e) {
@@ -142,7 +193,7 @@ const Auth = {
     if (this.mode === 'signup' && !name) { this.error('Como você quer ser chamado?'); return; }
     btn.disabled = true; btn.classList.add('is-loading');
     try {
-      if (this.mode === 'signup') await Cloud.signUp(name, email, pass);
+      if (this.mode === 'signup') await Cloud.signUp(name, email, pass, this.photo);
       else await Cloud.signIn(email, pass);
     } catch (err) { this.error(Cloud.authErrorMessage(err)); }
     btn.disabled = false; btn.classList.remove('is-loading');
@@ -488,7 +539,8 @@ const Merge = {
       const slot = $(`.merge-slot[data-slot="${n}"]`);
       slot.dataset.uid = uid || '';
       $('.merge-slot__name', slot).textContent = name;
-      $('.avatar', slot).textContent = name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+      const photo = uid === me ? S.profile && S.profile.photo : S.partner && S.partner.photo;
+      $('.avatar', slot).innerHTML = avatarInner(photo, name);
       $('.ac__input', slot).placeholder = `Filme ${n === 1 ? 'seu' : 'de ' + name}…`;
       const pick = S.couple.picks && S.couple.picks[uid];
       const stage = $('.merge-slot__stage', slot);
@@ -637,8 +689,15 @@ const MyList = {
     });
   },
   render() {
+    const pn = partnerName().split(/\s+/)[0];
     const tabs = [['watched', 'Vistos', S.my.watched.size], ['watchlist', 'Quero ver', S.my.watchlist.size]];
-    if (S.couple) tabs.push(['partner', partnerName(), S.their.watched.size], ['couple', 'Do casal', S.coupleList.size]);
+    if (S.couple) {
+      tabs.push(
+        ['partner', `${pn} viu`, S.their.watched.size],
+        ['partnerWl', `${pn} quer ver`, S.their.watchlist.size],
+        ['couple', 'Do casal', S.coupleList.size],
+      );
+    }
     if (!tabs.some((t) => t[0] === this.tab)) this.tab = 'watched';
     $('#list-tabs').innerHTML = tabs.map(([k, l, n]) => `<button class="seg__btn ${k === this.tab ? 'is-active' : ''}" data-ltab="${k}" type="button">${esc(l)} <span>${n}</span></button>`).join('');
 
@@ -648,24 +707,44 @@ const MyList = {
       <div class="stat"><b>${Math.round(mins / 60)}h</b><span>de tela</span></div>
       <div class="stat"><b>${S.couple ? S.coupleList.size : S.my.watchlist.size}</b><span>${S.couple ? 'na lista do casal' : 'quero ver'}</span></div>`;
 
-    const src = { watched: S.my.watched, watchlist: S.my.watchlist, partner: S.their.watched, couple: S.coupleList }[this.tab];
+    const src = { watched: S.my.watched, watchlist: S.my.watchlist, partner: S.their.watched, partnerWl: S.their.watchlist, couple: S.coupleList }[this.tab];
     const arr = [...src.values()].sort((a, b) => (b.watchedAt || b.addedAt) - (a.watchedAt || a.addedAt));
+    const theirs = this.tab === 'partner' || this.tab === 'partnerWl';
     const html = arr.map((e) => {
       const mv = reg(e.movie);
-      const when = e.watchedAt ? `Visto ${fmtAgo(e.watchedAt)}` : `Salvo ${fmtAgo(e.addedAt)}${this.tab === 'couple' && e.addedBy ? ' por ' + esc(e.addedBy === S.user.uid ? myName() : partnerName()) : ''}`;
-      const both = this.tab === 'partner' && S.my.watched.has(mv.id) ? ' · você também viu' : '';
+      const by = this.tab === 'couple' && e.addedBy ? ' por ' + esc(e.addedBy === S.user.uid ? myName() : partnerName()) : '';
+      const when = e.watchedAt ? `Visto ${fmtAgo(e.watchedAt)}` : `Salvo ${fmtAgo(e.addedAt)}${by}`;
+      let note = '';
+      if (this.tab === 'partner' && S.my.watched.has(mv.id)) note = ' · você também viu';
+      if (this.tab === 'partnerWl') {
+        if (S.my.watchlist.has(mv.id)) note = ' · <b class="match">vocês dois querem ver</b>';
+        else if (S.my.watched.has(mv.id)) note = ' · você já viu';
+      }
+      if (this.tab === 'watchlist' && S.their.watchlist.has(mv.id)) note = ` · <b class="match">${esc(pn)} também quer ver</b>`;
       const rm = { watched: 'unwatch', watchlist: 'unlist', couple: 'uncouple' }[this.tab];
+      // na lista do par: salvar na minha lista e mandar para a lista do casal
+      const mine = theirs
+        ? `${this.tab === 'partnerWl' ? '<button class="btn btn--icon btn--wl" data-action="watchlist" type="button" aria-label="Também quero ver"><i data-lucide="bookmark"></i></button>' : ''}
+           <button class="btn btn--icon btn--cl" data-action="couplelist" type="button" aria-label="Lista do casal"><i data-lucide="heart"></i></button>`
+        : '';
       return `<div class="litem" data-id="${esc(mv.id)}">
         ${posterHTML(mv, 'poster--litem', 'w154')}
-        <div class="litem__info"><b>${esc(mv.title)}</b><small>${esc([mv.year, fmtRuntime(mv.runtime)].filter(Boolean).join(' · '))}</small><span class="litem__when">${when}${both}</span></div>
+        <div class="litem__info"><b>${esc(mv.title)}</b><small>${esc([mv.year, fmtRuntime(mv.runtime)].filter(Boolean).join(' · '))}</small><span class="litem__when">${when}${note}</span></div>
         <div class="litem__actions">
-          ${this.tab !== 'watched' ? '<button class="btn btn--icon btn--watch" data-action="watch" type="button" aria-label="Marcar como visto"><i data-lucide="check"></i></button>' : ''}
+          ${this.tab !== 'watched' && this.tab !== 'partner' ? '<button class="btn btn--icon btn--watch" data-action="watch" type="button" aria-label="Marcar como visto"><i data-lucide="check"></i></button>' : ''}
+          ${mine}
           <button class="btn btn--icon" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
           ${rm ? `<button class="btn btn--icon btn--danger" data-action="${rm}" type="button" aria-label="Remover"><i data-lucide="x"></i></button>` : ''}
         </div>
       </div>`;
     }).join('');
-    const empty = { watched: 'Nenhum filme visto ainda.', watchlist: 'Sua lista está vazia.', partner: `${esc(partnerName())} ainda não marcou filmes.`, couple: 'A lista do casal está vazia. Use o coração nos detalhes de um filme.' }[this.tab];
+    const empty = {
+      watched: 'Nenhum filme visto ainda.',
+      watchlist: 'Sua lista está vazia.',
+      partner: `${esc(partnerName())} ainda não marcou filmes como vistos.`,
+      partnerWl: `${esc(partnerName())} ainda não salvou nada em “Quero ver”.`,
+      couple: 'A lista do casal está vazia. Use o coração nos detalhes de um filme.',
+    }[this.tab];
     $('#list-items').innerHTML = html || `<div class="empty"><p>${empty}</p><p class="muted">Explore o catálogo e marque o que já viu.</p></div>`;
     icons(); syncActionStates();
   },
@@ -805,8 +884,40 @@ const Recap = {
 /* =========================================================================
    CONTA
    ========================================================================= */
+function photoBlockHTML() {
+  const photo = S.profile && S.profile.photo;
+  return `<button class="account__avatar ${photo ? 'has-photo' : ''}" id="acc-photo-btn" type="button" aria-label="${photo ? 'Trocar foto' : 'Adicionar foto'}">
+      ${photo ? `<img src="${esc(photo)}" alt="Sua foto" referrerpolicy="no-referrer">` : `<span>${esc(initials(myName()))}</span>`}
+      <i class="account__cam" data-lucide="camera"></i>
+    </button>
+    <div class="account__photo-actions">
+      <button class="btn btn--sm" id="acc-photo-change" type="button">${photo ? 'Trocar foto' : 'Adicionar foto'}</button>
+      ${photo ? '<button class="btn btn--link btn--danger" id="acc-photo-remove" type="button">Remover foto</button>' : ''}
+    </div>`;
+}
+
+function bindPhotoBlock() {
+  const input = $('#acc-photo-input');
+  const pick = () => input.click();
+  $('#acc-photo-btn').addEventListener('click', pick);
+  $('#acc-photo-change').addEventListener('click', pick);
+  const rm = $('#acc-photo-remove');
+  if (rm) rm.addEventListener('click', async () => {
+    try { await Cloud.setPhoto(null); toast('Foto removida'); } catch { toast('Não consegui remover a foto'); }
+  });
+}
+
+function refreshAccountPhoto() {
+  const box = $('#acc-photo');
+  if (!box) return;
+  box.innerHTML = photoBlockHTML();
+  icons(); bindPhotoBlock();
+}
+
 function openAccount() {
   Sheet.open(`<div class="account">
+    <div class="account__photo" id="acc-photo">${photoBlockHTML()}</div>
+    <input type="file" id="acc-photo-input" accept="image/*" hidden>
     <p class="kicker">Sua conta</p>
     <h2 class="account__name">${esc(myName())}</h2>
     <p class="muted small">${esc(S.user.email || '')}</p>
@@ -826,6 +937,18 @@ function openAccount() {
     try { await Cloud.rename(e.target.name.value); toast('Nome atualizado'); } catch { toast('Não consegui salvar'); }
   });
   $('#logout-btn').addEventListener('click', async () => { Sheet.close(); await Cloud.logout(); });
+  bindPhotoBlock();
+  $('#acc-photo-input').addEventListener('change', async (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const data = await processPhoto(f);
+      await Cloud.setPhoto(data);
+      toast('Foto atualizada');
+      const P = FXE().popcorn; const b = $('#acc-photo-btn'); if (P && b) P.burstFromElement(b, { count: 30 });
+    } catch (err) { toast(esc(err.message || 'Não consegui salvar a foto')); }
+  });
 }
 
 /* =========================================================================
@@ -1004,8 +1127,11 @@ function boot() {
       return;
     }
     if (what === 'profile') {
-      const n = myName();
-      $('#me-btn').textContent = n.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+      const mb = $('#me-btn');
+      mb.innerHTML = avatarInner(S.profile && S.profile.photo, myName());
+      mb.classList.toggle('has-photo', !!(S.profile && S.profile.photo));
+      refreshAccountPhoto();
+      if (Router.current === 'merge') Merge.render();
       Invites.checkPending();
     }
     if (what === 'couple') {

@@ -63,6 +63,15 @@
             <button class="seg__btn" data-mode="signup" type="button">Criar conta</button>
           </div>
           <form id="auth-form" class="auth__form" novalidate>
+            <div class="photo-pick" id="auth-photo-row" hidden>
+              <button class="photo-pick__btn" id="auth-photo-btn" type="button" aria-label="Adicionar foto de perfil"><i data-lucide="camera"></i></button>
+              <div class="photo-pick__text">
+                <span class="photo-pick__label" id="auth-photo-label">Adicionar foto</span>
+                <span class="photo-pick__hint">Opcional — dá para trocar ou tirar depois.</span>
+                <button class="btn btn--link btn--danger" id="auth-photo-remove" type="button" hidden>Remover foto</button>
+              </div>
+              <input type="file" id="auth-photo-input" accept="image/*" hidden>
+            </div>
             <label class="field" id="auth-name-row" hidden>
               <span>Seu nome</span>
               <input id="auth-name" type="text" autocomplete="nickname" maxlength="40" placeholder="Como seu par vai te ver">
