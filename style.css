@@ -1149,3 +1149,16 @@ html.home-locked, html.home-locked body { overflow: hidden; height: 100%; oversc
     gap: clamp(40px, 5vw, 100px);
   }
 }
+
+/* =========================================================================
+   v11 — números grandes do recap sempre cabem (dígitos × largura do slide)
+   ========================================================================= */
+.w-slide { container-type: inline-size; }
+.w-mega {
+  font-size: min(clamp(7.5rem, 46vw, 12.5rem), calc(100cqi / (var(--d, 2) * 0.62)));
+  white-space: nowrap;
+}
+.w-mega--decade { font-size: min(clamp(8rem, 52vw, 14rem), calc(100cqi / (var(--d, 3) * 0.62))); }
+/* % divide a linha com "dos filmes" */
+.w-pct { font-size: min(clamp(5rem, 30vw, 8rem), calc(74cqi / (var(--d, 3) * 0.62))); white-space: nowrap; }
+.w-list b { white-space: nowrap; }

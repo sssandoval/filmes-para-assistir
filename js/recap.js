@@ -130,7 +130,7 @@ export function buildSlides(s, opts) {
   slides.push({
     theme: 't-lime', html: `${shapes('stripes')}
       <p class="w-kicker" data-anim>${esc(you)} ${isCouple ? 'assistiram' : 'assistiu'}</p>
-      <div class="w-mega" data-anim><span data-count="${s.total}">0</span></div>
+      <div class="w-mega" style="--d:${String(s.total).length}" data-anim><span data-count="${s.total}">0</span></div>
       <p class="w-unit" data-anim>${s.total === 1 ? 'filme' : 'filmes'}</p>
       <div class="w-fan" data-anim>${fan}</div>`,
   });
@@ -139,7 +139,7 @@ export function buildSlides(s, opts) {
   slides.push({
     theme: 't-blue', html: `${shapes('rings')}
       <p class="w-kicker" data-anim>Tempo de tela</p>
-      <div class="w-mega" data-anim><span data-count="${s.minutes}">0</span></div>
+      <div class="w-mega" style="--d:${String(s.minutes).length}" data-anim><span data-count="${s.minutes}">0</span></div>
       <p class="w-unit" data-anim>minutos · ${fmtH(s.minutes)}</p>
       <ul class="w-list" data-anim>
         <li><b>${flights}</b> ponte${flights > 1 ? 's' : ''} aérea${flights > 1 ? 's' : ''} Rio–SP</li>
@@ -153,7 +153,7 @@ export function buildSlides(s, opts) {
       theme: 't-pink', html: `${shapes('blob')}
         <p class="w-kicker" data-anim>Gênero que mais apareceu</p>
         <h2 class="w-big" data-anim>${esc(GENRES[s.topGenre] || 'Cinema')}</h2>
-        <div class="w-pct" data-anim><span data-count="${s.genrePct}" data-suffix="%">0%</span><small>dos filmes</small></div>
+        <div class="w-pct" style="--d:${String(s.genrePct).length + 1}" data-anim><span data-count="${s.genrePct}" data-suffix="%">0%</span><small>dos filmes</small></div>
         <p class="w-badge" data-anim>${esc(s.badge)}</p>`,
     });
     const bars = s.genres.slice(0, 5).map(([id, n], i) => `<li style="--w:${Math.round((n / s.genres[0][1]) * 100)}%;--d:${i * 90}ms"><span>${i + 1}</span><b>${esc(GENRES[id] || id)}</b><i></i><em>${n}</em></li>`).join('');
@@ -169,7 +169,7 @@ export function buildSlides(s, opts) {
     slides.push({
       theme: 't-orange', html: `${shapes('circles')}
         <p class="w-kicker" data-anim>${isCouple ? 'Vocês vivem' : 'Você vive'} nos</p>
-        <div class="w-mega w-mega--decade" data-anim>${String(s.topDecade).slice(2)}s</div>
+        <div class="w-mega w-mega--decade" style="--d:3" data-anim>${String(s.topDecade).slice(2)}s</div>
         <p class="w-note" data-anim>${sample.map((m) => esc(m.title)).join(' · ')}</p>`,
     });
   }
@@ -210,7 +210,7 @@ export function buildSlides(s, opts) {
     slides.push({
       theme: 't-yellow', html: `${shapes('blob')}
         <p class="w-kicker" data-anim>Nota média dos filmes</p>
-        <div class="w-mega" data-anim><span data-count="${s.avgVote.toFixed(1)}" data-decimals="1">0</span></div>
+        <div class="w-mega" style="--d:3" data-anim><span data-count="${s.avgVote.toFixed(1)}" data-decimals="1">0</span></div>
         <h2 class="w-big w-big--sm" data-anim>${esc(pers[0])}</h2>
         <p class="w-note" data-anim>${esc(pers[1])}${s.best ? ` O mais bem avaliado: ${esc(s.best.title)}.` : ''}</p>`,
     });
@@ -237,7 +237,7 @@ export function buildSlides(s, opts) {
     slides.push({
       theme: 't-purple', html: `${shapes('circles')}
         <p class="w-kicker" data-anim>Lado a lado</p>
-        <div class="w-mega" data-anim><span data-count="${C.together.length}">0</span></div>
+        <div class="w-mega" style="--d:${String(C.together.length).length}" data-anim><span data-count="${C.together.length}">0</span></div>
         <p class="w-unit" data-anim>${C.together.length === 1 ? 'filme juntos' : 'filmes juntos'}</p>
         <p class="w-note" data-anim>${fmtH(C.togetherMinutes)} de sofá dividido. ${C.together.slice(0, 3).map((m) => esc(m.title)).join(' · ')}</p>`,
     });
@@ -248,7 +248,7 @@ export function buildSlides(s, opts) {
     slides.push({
       theme: 't-yellow', html: `${shapes('blob')}
         <p class="w-kicker" data-anim>Nota média do casal</p>
-        <div class="w-mega" data-anim><span data-count="${C.coupleAvg.toFixed(1)}" data-decimals="1">0</span></div>
+        <div class="w-mega" style="--d:3" data-anim><span data-count="${C.coupleAvg.toFixed(1)}" data-decimals="1">0</span></div>
         <p class="w-unit" data-anim>de 5 estrelas</p>
         ${C.bestPair ? `<p class="w-note" data-anim>O favorito dos dois: <b>${esc(C.bestPair.movie.title)}</b> — ${esc(opts.name)} ${stars(C.bestPair.a)} · ${esc(opts.partnerName)} ${stars(C.bestPair.b)}</p>` : ''}
         <p class="w-note" data-anim>${C.agree ? `Deram a mesma nota em ${C.agree} filme${C.agree > 1 ? 's' : ''}.` : ''}</p>`,
@@ -269,7 +269,7 @@ export function buildSlides(s, opts) {
     slides.push({
       theme: 't-yellow', html: `${shapes('blob')}
         <p class="w-kicker" data-anim>${isCouple ? 'Vocês deram' : opts.who === 'partner' ? `${esc(opts.partnerName)} deu` : 'Você deu'} em média</p>
-        <div class="w-mega" data-anim><span data-count="${s.avgStars.toFixed(1)}" data-decimals="1">0</span></div>
+        <div class="w-mega" style="--d:3" data-anim><span data-count="${s.avgStars.toFixed(1)}" data-decimals="1">0</span></div>
         <p class="w-unit" data-anim>estrelas em ${s.rated} filme${s.rated > 1 ? 's' : ''}</p>
         ${s.topStar ? `<p class="w-note" data-anim>Nota máxima: <b>${esc(s.topStar.movie.title)}</b> ${stars(s.topStar.rating)}${s.topStar.review ? ` — “${esc(s.topStar.review)}”` : ''}</p>` : ''}`,
     });
@@ -360,7 +360,13 @@ export async function renderShareImage(s, opts) {
   // números
   g.fillStyle = FG;
   const row = (y, big, label) => {
-    g.font = '900 230px "Inter Tight", sans-serif'; g.fillText(String(big), 76, y);
+    g.font = '800 54px "Inter Tight", sans-serif';
+    const lw = g.measureText(label).width;
+    let size = 230;
+    g.font = `900 ${size}px "Inter Tight", sans-serif`;
+    // diminui o número até número + rótulo caberem na largura
+    while (size > 90 && g.measureText(String(big)).width + 30 + lw > W - 160) { size -= 10; g.font = `900 ${size}px "Inter Tight", sans-serif`; }
+    g.fillText(String(big), 76, y);
     const w = g.measureText(String(big)).width;
     g.font = '800 54px "Inter Tight", sans-serif'; g.fillText(label, 76 + w + 30, y - 24);
   };
