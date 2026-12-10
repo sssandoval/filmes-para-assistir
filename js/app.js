@@ -3,7 +3,7 @@ import * as TMDB from './tmdb.js';
 import * as Cloud from './cloud.js';
 import { runMerge } from './merge.js';
 import { computeStats, buildSlides, PERIODS, renderShareImage } from './recap.js';
-import { computeAchievements } from './achievements.js';
+import { computeAchievements, computeTracks } from './achievements.js';
 
 /* =========================================================================
    UTILS
@@ -676,7 +676,7 @@ const Ach = {
     const theirs = [...S.their.watched.values()].filter((e) => e.movie);
     return computeAchievements(mine, theirs, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
   },
-  key() { return `fpa_ach_${S.user && S.user.uid}`; },
+  key() { return `fpa_ach2_${S.user && S.user.uid}`; }, // v2: conquistas em níveis
   arm() {
     this.ready = false;
     clearTimeout(this.t);
@@ -727,18 +727,72 @@ const Casal = {
     const linked = !!S.couple;
     $('#casal-tabs').hidden = !linked;
     $$('#casal-tabs [data-ctab]').forEach((b) => b.classList.toggle('is-active', b.dataset.ctab === this.tab));
-    const head = this.tab === 'match' || !linked
-      ? ['Sessão de hoje', 'Deu <em>match</em>', `Os dois deslizam os mesmos filmes, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem o filme da noite.`]
-      : ['Sessão para dois', 'Movie <em>Merge</em>', 'Cada um escolhe um filme de que gosta. O merge lê enredo, temas, tom, direção e as notas que vocês deram, e acha um terceiro filme que agrade ao casal.'];
+    const heads = {
+      match: ['Sessão de hoje', 'Deu <em>match</em>', `Os dois deslizam os mesmos filmes, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem o filme da noite.`],
+      merge: ['Sessão para dois', 'Movie <em>Merge</em>', 'Cada um escolhe um filme de que gosta. O merge lê enredo, temas, tom, direção e as notas que vocês deram, e acha um terceiro filme que agrade ao casal.'],
+      ach: ['Progresso do casal', 'Con<em>quistas</em>', 'Cada conquista tem níveis: completou uma etapa, aparece a próxima — e o progresso continua de onde parou.'],
+    };
+    const head = heads[linked ? this.tab : 'match'] || heads.match;
     $('#casal-kicker').textContent = head[0];
     $('#casal-title').innerHTML = head[1];
     $('#casal-lede').textContent = head[2];
     $('#merge-gate').hidden = linked;
     $('#match-app').hidden = !linked || this.tab !== 'match';
     $('#merge-app').hidden = !linked || this.tab !== 'merge';
+    $('#ach-app').hidden = !linked || this.tab !== 'ach';
     if (!linked) { $('#merge-gate').innerHTML = `<div data-invite-slot>${Invites.panel()}</div>`; icons(); return; }
     Match.render();
     Merge.render();
+    if (this.tab === 'ach') AchView.render();
+  },
+};
+
+/* =========================================================================
+   CONQUISTAS — trilhas com níveis (aba Casal)
+   ========================================================================= */
+const AchView = {
+  section: 'couple',
+  render() {
+    const el = $('#ach-app');
+    const mine = [...S.my.watched.values()].filter((e) => e.movie);
+    const theirs = [...S.their.watched.values()].filter((e) => e.movie);
+    const T = computeTracks(mine, theirs, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
+    const pn = partnerName().split(/\s+/)[0];
+    const sections = [['couple', 'Do casal', T.couple], ['mine', 'Suas', T.mine], ['theirs', pn, T.theirs]];
+    const all = [...T.couple, ...T.mine];
+    const levels = all.reduce((s, t) => s + t.level, 0), maxLevels = all.reduce((s, t) => s + t.levels, 0);
+    const list = (sections.find((x) => x[0] === this.section) || sections[0])[2];
+    // ordem: em andamento mais perto de completar primeiro, completas no fim
+    const ordered = list.slice().sort((a, b) => (a.complete - b.complete) || (b.pct - a.pct));
+    el.innerHTML = `
+      <div class="ach-summary">
+        <div><b>${levels}</b><span>níveis conquistados</span></div>
+        <div><b>${all.filter((t) => t.level > 0).length}<small>/${all.length}</small></b><span>trilhas iniciadas</span></div>
+        <div><b>${Math.round((levels / Math.max(1, maxLevels)) * 100)}%</b><span>do total</span></div>
+      </div>
+      <div class="seg seg--small ach-tabs">${sections.map(([k, l, arr]) => `<button class="seg__btn ${k === this.section ? 'is-active' : ''}" data-ach-sec="${k}" type="button">${esc(l)} <span>${arr.reduce((s, t) => s + t.level, 0)}</span></button>`).join('')}</div>
+      <div class="ach-list">${ordered.map((t) => this.cardHTML(t)).join('')}</div>`;
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-ach-sec]');
+      if (b) { this.section = b.dataset.achSec; this.render(); }
+    };
+  },
+  cardHTML(t) {
+    const dots = Array.from({ length: t.levels }, (_, i) => `<i class="${i < t.level ? 'on' : ''}"></i>`).join('');
+    const fmt = (n) => Number(n).toLocaleString('pt-BR');
+    return `<article class="ach ${t.complete ? 'is-complete' : ''} ${t.level ? 'has-level' : ''}">
+      <header class="ach__head">
+        <p class="ach__track">${esc(t.name)}</p>
+        <span class="ach__dots" aria-label="Nível ${t.level} de ${t.levels}">${dots}</span>
+      </header>
+      ${t.complete
+        ? `<h3 class="ach__title">${esc(t.done[t.done.length - 1].title)}</h3><p class="ach__desc">Trilha completa — todos os ${t.levels} níveis.</p>`
+        : `<h3 class="ach__title">${esc(t.current.title)}</h3>
+           <p class="ach__desc">${esc(t.current.desc)}</p>
+           <div class="ach__bar"><i style="width:${Math.round(t.pct * 100)}%"></i></div>
+           <p class="ach__num"><b>${fmt(t.value)}</b> / ${fmt(t.current.goal)} ${esc(t.unit)}${t.prev ? `<span>desde a etapa de ${fmt(t.prev)}</span>` : ''}</p>`}
+      ${t.done.length ? `<ul class="ach__won">${t.done.map((d) => `<li title="${esc(d.desc)}">${esc(d.title)}</li>`).join('')}</ul>` : ''}
+    </article>`;
   },
 };
 
@@ -1681,6 +1735,7 @@ function boot() {
     }
     if (what === 'my') TogetherNotice.check();
     if (what === 'my' || what === 'their' || what === 'couple') Ach.check();
+    if ((what === 'my' || what === 'their' || what === 'couple') && Router.current === 'merge' && Casal.tab === 'ach') AchView.render();
     // detalhes abertos: atualiza o bloco de avaliação
     if (Details.current && (what === 'my' || what === 'their')) {
       const rb = $('#sheet-content .rate-block');

@@ -331,14 +331,18 @@ export function buildSlides(s, opts) {
   if (opts.achievements && opts.achievements.length) {
     const list = opts.achievements.filter((a) => opts.who === 'couple' ? a.scope === 'couple' : true);
     const won = list.filter((a) => a.unlocked);
-    const next = list.filter((a) => !a.unlocked).sort((a, b) => (b.progress[0] / b.progress[1]) - (a.progress[0] / a.progress[1])).slice(0, Math.max(0, 6 - won.length));
+    // progresso de cada etapa conta a partir da etapa anterior (ex.: de 10 até 30)
+    const ratio = (a) => (a.progress[0] - (a.from || 0)) / Math.max(1, a.progress[1] - (a.from || 0));
+    const next = list.filter((a) => !a.unlocked).sort((a, b) => ratio(b) - ratio(a));
+    const shownWon = won.slice(-3);
     slides.push({
       theme: 't-ink', html: `${shapes('grid')}
-        <p class="w-kicker" data-anim>Conquistas · ${won.length} de ${list.length}</p>
+        <p class="w-kicker" data-anim>Conquistas · ${won.length} desbloqueada${won.length === 1 ? '' : 's'}</p>
         <ul class="w-ach" data-anim>
-          ${won.slice(0, 6).map((a) => `<li class="is-won"><b>${esc(a.title)}</b><span>${esc(a.desc)}</span></li>`).join('')}
-          ${next.map((a) => `<li><b>${esc(a.title)}</b><span>${esc(a.desc)}</span><i style="--w:${Math.round((a.progress[0] / a.progress[1]) * 100)}%"></i><em>${a.progress[0]}/${a.progress[1]}</em></li>`).join('')}
-        </ul>`,
+          ${shownWon.map((a) => `<li class="is-won"><b>${esc(a.title)}</b><span>${esc(a.desc)}</span></li>`).join('')}
+          ${next.slice(0, 6 - shownWon.length).map((a) => `<li><b>${esc(a.title)}</b><span>${esc(a.desc)}</span><i style="--w:${Math.round(Math.max(0, Math.min(1, ratio(a))) * 100)}%"></i><em>${a.progress[0]}/${a.progress[1]}</em></li>`).join('')}
+        </ul>
+        <p class="w-note small" data-anim>Todas as conquistas ficam na aba Casal.</p>`,
     });
   }
 
