@@ -1973,8 +1973,16 @@ function bookmarkletCode(url) {
     + `var w=window.open(S+'?receber-playlist','_blank');if(!w){alert('Permita pop-ups neste endereço e clique de novo.');return;}`
     + `var t=null,r=false,f=false,go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t},new URL(S).origin);}};`
     + `window.addEventListener('message',function(e){if(e.source===w&&e.data&&e.data.type==='fpa-ready'){r=true;go();}});`
-    + `fetch(P,{cache:'no-store'}).then(function(x){if(!x.ok)throw new Error('o servidor respondeu '+x.status);return x.text();})`
-    + `.then(function(x){t=x;go();}).catch(function(e){alert('Não consegui ler a playlist: '+e.message);});})();`;
+    // 1º a API dos apps (player_api.php: só os filmes, lista leve); se falhar, a playlist completa (get.php)
+    + `var q=new URL(P).searchParams,U=q.get('username'),W=q.get('password'),er=[];`
+    + `var m3u=function(){return fetch(P,{referrerPolicy:'no-referrer'}).then(function(x){if(!x.ok)throw new Error('playlist '+x.status);return x.text();});};`
+    + `var api=function(){if(!U||!W)return Promise.reject(new Error('link sem usuário/senha'));`
+    + `return fetch(o+'/player_api.php?username='+encodeURIComponent(U)+'&password='+encodeURIComponent(W)+'&action=get_vod_streams',{referrerPolicy:'no-referrer'})`
+    + `.then(function(x){if(!x.ok)throw new Error('API '+x.status);return x.json();}).then(function(a){if(!Array.isArray(a)||!a.length)throw new Error('API sem filmes');`
+    + `return '#EXTM3U\\n'+a.map(function(v){var n=String(v.name||'').replace(/["\\r\\n]/g,' ').trim();`
+    + `return '#EXTINF:-1 tvg-name="'+n+'" group-title="Filmes",'+n+'\\n'+o+'/movie/'+encodeURIComponent(U)+'/'+encodeURIComponent(W)+'/'+v.stream_id+'.'+(v.container_extension||'mp4');}).join('\\n');});};`
+    + `api().catch(function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
+    + `.catch(function(e){er.push(e.message);alert('Não consegui ler a playlist ('+er.join(' / ')+'). Se o servidor recusou (403), ele pode estar bloqueando o acesso pelo navegador.');});})();`;
   return 'javascript:' + encodeURIComponent(code);
 }
 function bookmarkletHelpHTML(url) {
@@ -1984,7 +1992,7 @@ function bookmarkletHelpHTML(url) {
     <ol><li><b>Arraste</b> o botão acima para a barra de favoritos (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> mostra a barra).</li>
       <li>Numa aba nova, abra <b>${esc(host)}</b> (o endereço do servidor da playlist; pode aparecer uma página em branco ou de erro, tudo bem).</li>
       <li>Clique no favorito <b>Enviar playlist</b>. Uma aba deste site abre e pergunta se pode importar.</li></ol>
-    <p class="muted small">O favorito guarda o link da playlist (com usuário e senha) só no seu navegador. Se a senha mudar, gere o botão de novo.</p>`;
+    <p class="muted small">O favorito guarda o link da playlist (com usuário e senha) só no seu navegador. Se a senha mudar (ou se você arrastou uma versão antiga do botão), apague o favorito e arraste de novo.</p>`;
 }
 function bindBookmarklet(root) {
   icons();
