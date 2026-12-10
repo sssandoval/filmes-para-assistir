@@ -139,6 +139,21 @@ export const Playlist = {
 
   async rememberUrl(url) { await idbSet('url', url); this.url = url; },
 
+  /* ---------- "seu site de filmes": só redireciona, não baixa nada ---------- */
+  site: '',
+  async loadSite() { this.site = (await idbGet('site').catch(() => '')) || ''; return this.site; },
+  async setSite(url) { this.site = String(url || '').trim(); await idbSet('site', this.site || undefined); },
+  /** monta o link: troca {titulo}/{original}/{ano} se houver; senão devolve o endereço como está */
+  siteFor(movie) {
+    if (!this.site || !movie) return null;
+    const rep = (s) => encodeURIComponent(s || '');
+    return this.site
+      .replace(/\{(titulo|title|nome)\}/gi, rep(movie.title))
+      .replace(/\{original\}/gi, rep(movie.original || movie.title))
+      .replace(/\{ano\}/gi, rep(movie.year || ''));
+  },
+  siteHasSearch() { return /\{(titulo|title|nome|original)\}/i.test(this.site); },
+
   /**
    * Importa por link, lendo DIRETO do aparelho (sem servidor no meio).
    * Se o navegador bloquear (link http em site https, ou servidor sem permissão de leitura),

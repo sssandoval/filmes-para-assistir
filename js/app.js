@@ -1893,28 +1893,39 @@ const Recap = {
    ========================================================================= */
 /* ---------- playlist pessoal: "Assistir agora" ---------- */
 function addPlayButtons(root = document) {
-  if (!Playlist.entries.length) return;
+  const hasList = Playlist.entries.length > 0, hasSite = !!Playlist.site;
+  if (!hasList && !hasSite) return;
   let added = false;
   $$('.actions', root).forEach((box) => {
     if (box.querySelector('.btn--play')) return;
     const det = box.closest('.details'); if (det && det.querySelector('.play-block')) return; // nos detalhes já há o botão grande
     const host = box.closest('[data-id]'); if (!host) return;
-    const mv = registry.get(host.dataset.id);
-    if (!mv || !Playlist.find(mv)) return;
-    box.insertAdjacentHTML('afterbegin', '<button class="btn btn--icon btn--play" data-action="play" type="button" aria-label="Assistir agora" title="Assistir agora"><i data-lucide="play"></i></button>');
+    const mv = registry.get(host.dataset.id); if (!mv) return;
+    const inList = hasList && Playlist.find(mv);
+    if (!inList && !hasSite) return;
+    const label = inList ? 'Assistir agora' : 'Assistir no meu site';
+    box.insertAdjacentHTML('afterbegin', `<button class="btn btn--icon btn--play" data-action="${inList ? 'play' : 'site'}" type="button" aria-label="${label}" title="${label}"><i data-lucide="play"></i></button>`);
     added = true;
   });
   if (added) icons();
 }
 function playBlockHTML(mv) {
   const entry = Playlist.find(mv);
-  if (!entry) return '';
-  const url = Playlist.urlFor(entry);
-  return `<div class="play-block">
-    <button class="btn btn--primary btn--block btn--watchnow" data-action="play" type="button"><i data-lucide="play"></i><span>Assistir agora</span></button>
-    <a class="btn btn--link" href="${esc(Playlist.vlcUrl(url))}" rel="noopener">Abrir no VLC</a>
-    <span class="play-block__from" title="${esc(entry.t)}">Da sua playlist: ${esc(entry.t)}</span>
-  </div>`;
+  if (entry) {
+    const url = Playlist.urlFor(entry);
+    return `<div class="play-block">
+      <button class="btn btn--primary btn--block btn--watchnow" data-action="play" type="button"><i data-lucide="play"></i><span>Assistir agora</span></button>
+      <a class="btn btn--link" href="${esc(Playlist.vlcUrl(url))}" rel="noopener">Abrir no VLC</a>
+      <span class="play-block__from" title="${esc(entry.t)}">Da sua playlist: ${esc(entry.t)}</span>
+    </div>`;
+  }
+  if (Playlist.site) {
+    return `<div class="play-block">
+      <button class="btn btn--primary btn--block btn--watchnow" data-action="site" type="button"><i data-lucide="play"></i><span>Assistir no meu site</span></button>
+      <span class="play-block__from">${Playlist.siteHasSearch() ? 'Abre a busca do filme no seu site' : 'Abre o seu site e copia o nome do filme para colar na busca'}</span>
+    </div>`;
+  }
+  return '';
 }
 function refreshDetailsPlay() {
   const d = $('#sheet-content .details'); if (!d || d.querySelector('.play-block')) return;
@@ -1925,41 +1936,51 @@ function refreshDetailsPlay() {
 }
 function playlistPanelHTML() {
   const m = Playlist.meta, c = Playlist.creds || {};
-  return `<p class="kicker">Sua playlist</p>
-    <h3 class="invite__title">Assistir <em>direto</em></h3>
-    <p class="muted small">Importe uma playlist <b>.m3u</b> de filmes: quando um filme do site estiver nela, aparece <b>“Assistir agora”</b>. A playlist e as senhas ficam <b>só neste aparelho</b> — não vão para o banco nem para o seu par (cada um importa no seu celular).</p>
-    ${m ? `<p class="pl__status"><b>${m.count.toLocaleString('pt-BR')}</b> filmes · importada ${fmtAgo(m.importedAt)}</p>` : '<p class="pl__status">Nenhuma playlist importada.</p>'}
-    <div class="invite__row">
-      <label class="btn ${m ? '' : 'btn--primary'}"><input type="file" id="pl-file" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" hidden><i data-lucide="upload"></i><span>${m ? 'Trocar arquivo' : 'Importar arquivo .m3u'}</span></label>
-      <button class="btn" id="pl-paste-toggle" type="button"><i data-lucide="clipboard"></i><span>Colar playlist</span></button>
-      ${m ? '<button class="btn btn--link btn--danger" id="pl-clear" type="button">Remover playlist</button>' : ''}
-    </div>
+  return `<p class="kicker">Onde vocês assistem</p>
+    <h3 class="invite__title">Seu site <em>de filmes</em></h3>
+    <p class="muted small">Cole o endereço do site que você usa para assistir. Em todo filme aparece <b>“Assistir no meu site”</b>: ele abre o seu site e <b>copia o nome do filme</b> para você colar na busca. Nada é baixado.</p>
     <div class="pl__link">
-      <input id="pl-url" type="url" inputmode="url" autocomplete="off" placeholder="Link da playlist (http://… ou https://…)" value="${esc(Playlist.url || '')}">
-      <button class="btn btn--sm" id="pl-url-go" type="button"><i data-lucide="link"></i><span>${m && m.source === 'link' ? 'Atualizar' : 'Importar link'}</span></button>
+      <input id="pl-site" type="url" inputmode="url" autocomplete="off" placeholder="http://… endereço do seu site" value="${esc(Playlist.site || '')}">
+      <button class="btn btn--sm ${Playlist.site ? '' : 'btn--primary'}" id="pl-site-save" type="button"><span>${Playlist.site ? 'Salvar' : 'Usar este site'}</span></button>
     </div>
-    <div class="pl__step2" id="pl-step2" hidden>
-      <p class="small"><b>Passo 2:</b> quando o download terminar, selecione o arquivo baixado (geralmente em <i>Downloads</i> ou no app <i>Arquivos</i>).</p>
-      <label class="btn btn--primary"><input type="file" id="pl-file2" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain,*/*" hidden><i data-lucide="folder-open"></i><span>Selecionar o arquivo baixado</span></label>
-      <p class="muted small">No Chrome do computador dá para pular este passo: em <i>Configurações do site → Conteúdo não seguro → Permitir</i>, o site passa a ler o link http direto.</p>
-    </div>
-    <div class="pl__paste" id="pl-paste" hidden>
-      <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
-      <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
-    </div>
-    ${m ? `<details class="pl__creds"><summary>Usuário e senha (opcional)</summary>
-      <p class="muted small">Se os links da playlist usam o formato <code>/movie/usuário/senha/…</code>, dá para atualizar as credenciais aqui sem importar de novo.</p>
-      <div class="pl__credrow">
-        <input id="pl-user" autocomplete="off" placeholder="Usuário" value="${esc(c.user || '')}">
-        <input id="pl-pass" type="password" autocomplete="off" placeholder="Senha" value="${esc(c.pass || '')}">
-        <button class="btn btn--sm" id="pl-creds-save" type="button">Salvar</button>
+    <p class="muted small">Dica: se ao pesquisar no seu site o nome do filme aparece no endereço (ex.: <code>site.com/busca?q=interestelar</code>), troque o nome por <code>{titulo}</code> — aí o botão já abre a busca do filme direto.</p>
+    ${Playlist.site ? '<button class="btn btn--link btn--danger" id="pl-site-clear" type="button">Remover site</button>' : ''}
+
+    <details class="pl__adv" ${m ? 'open' : ''}>
+      <summary>Avançado: playlist .m3u (abre o filme direto)</summary>
+      <p class="muted small">Se tiver o arquivo .m3u, o filme abre direto, sem passar pela busca. Fica só neste aparelho.</p>
+      ${m ? `<p class="pl__status"><b>${m.count.toLocaleString('pt-BR')}</b> filmes · importada ${fmtAgo(m.importedAt)}</p>` : ''}
+      <div class="invite__row">
+        <label class="btn"><input type="file" id="pl-file" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" hidden><i data-lucide="upload"></i><span>${m ? 'Trocar arquivo' : 'Importar arquivo .m3u'}</span></label>
+        <button class="btn" id="pl-paste-toggle" type="button"><i data-lucide="clipboard"></i><span>Colar playlist</span></button>
+        ${m ? '<button class="btn btn--link btn--danger" id="pl-clear" type="button">Remover playlist</button>' : ''}
       </div>
-    </details>` : ''}
-    <p class="pl__legal">O site não fornece filmes: só lê a playlist que você escolher. Use apenas fontes que você tem direito de acessar.</p>`;
+      <div class="pl__paste" id="pl-paste" hidden>
+        <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
+        <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
+      </div>
+      ${m ? `<div class="pl__creds"><p class="muted small">Usuário e senha (opcional): se os links usam <code>/movie/usuário/senha/…</code>, atualize aqui sem importar de novo.</p>
+        <div class="pl__credrow">
+          <input id="pl-user" autocomplete="off" placeholder="Usuário" value="${esc(c.user || '')}">
+          <input id="pl-pass" type="password" autocomplete="off" placeholder="Senha" value="${esc(c.pass || '')}">
+          <button class="btn btn--sm" id="pl-creds-save" type="button">Salvar</button>
+        </div></div>` : ''}
+    </details>
+    <p class="pl__legal">O site não fornece filmes: só leva você ao serviço que você escolher. Use apenas fontes que você tem direito de acessar.</p>`;
 }
 function bindPlaylistPanel() {
   const panel = $('#pl-panel'); if (!panel) return;
-  const refresh = () => { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); addPlayButtons(); };
+  const refresh = () => { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons(); };
+  const ss = $('#pl-site-save');
+  if (ss) ss.onclick = async () => {
+    const v = $('#pl-site').value.trim();
+    if (!/^https?:\/\//i.test(v)) { toast('Cole um endereço que comece com http:// ou https://'); return; }
+    await Playlist.setSite(v);
+    toast(Playlist.siteHasSearch() ? 'Pronto: “Assistir no meu site” abre a busca do filme' : 'Pronto: “Assistir no meu site” aparece em todos os filmes');
+    refresh();
+  };
+  const sc = $('#pl-site-clear');
+  if (sc) sc.onclick = async () => { await Playlist.setSite(''); toast('Site removido'); refresh(); };
   const doImport = async (text, source) => {
     try {
       const n = await Playlist.importText(text, source);
@@ -1973,46 +1994,10 @@ function bindPlaylistPanel() {
   const ps = $('#pl-paste-save'); if (ps) ps.onclick = () => doImport($('#pl-text').value, 'texto colado');
   const cl = $('#pl-clear');
   if (cl) cl.onclick = async () => {
-    if (!(await confirmBox({ title: 'Remover a playlist?', text: 'Ela e as credenciais salvas saem deste aparelho. Os botões “Assistir agora” somem até você importar de novo.', ok: 'Remover', danger: true }))) return;
-    await Playlist.clear(); $$('.btn--play, .play-block').forEach((el) => el.remove()); toast('Playlist removida'); refresh();
-  };
-  const go = $('#pl-url-go');
-  if (go) go.onclick = async () => {
-    const url = $('#pl-url').value.trim();
-    if (!/^https?:\/\//i.test(url)) { toast('Cole um link que comece com http:// ou https://'); return; }
-    go.disabled = true; $('span', go).textContent = 'Lendo…';
-    try {
-      const { n } = await Playlist.importUrl(url);
-      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes`);
-      refresh();
-      return;
-    } catch (err) {
-      go.disabled = false; $('span', go).textContent = 'Importar link';
-      if (err.code !== 'BLOCKED') { toast(esc(err.message || 'Não consegui ler a playlist')); return; }
-    }
-    // o navegador bloqueou a leitura direta (link http em site https): baixa no próprio aparelho
-    const okGo = await confirmBox({
-      title: 'Abrir o link para baixar?',
-      text: 'O navegador não deixa o site ler links <b>http</b> sozinho. Vamos abrir o link no seu aparelho para baixar a playlist — o navegador pode avisar que o site ou o download <b>não são seguros</b>; se quiser continuar, é só confirmar. Depois, toque em <b>“Selecionar o arquivo baixado”</b>.',
-      ok: 'Abrir e baixar', cancel: 'Cancelar',
-    });
-    if (!okGo) return;
-    // abre direto no aparelho (mesmo IP do usuário); sem servidor no meio
-    const a = document.createElement('a');
-    a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.download = 'playlist.m3u';
-    document.body.appendChild(a); a.click(); a.remove();
-    const step = $('#pl-step2');
-    if (step) { step.hidden = false; step.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-  };
-  const pick = $('#pl-file2');
-  if (pick) pick.onchange = async () => {
-    const file = pick.files && pick.files[0]; pick.value = '';
-    if (!file) return;
-    try {
-      const n = await Playlist.importText(await file.text(), 'link');
-      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes`);
-      refresh();
-    } catch (err) { toast(esc(err.message || 'Não consegui ler o arquivo')); }
+    if (!(await confirmBox({ title: 'Remover a playlist?', text: 'Ela e as credenciais salvas saem deste aparelho. O “Assistir no meu site” continua funcionando.', ok: 'Remover', danger: true }))) return;
+    const site = Playlist.site;
+    await Playlist.clear(); await Playlist.setSite(site);
+    toast('Playlist removida'); refresh();
   };
   const cs = $('#pl-creds-save');
   if (cs) cs.onclick = async () => { await Playlist.setCreds($('#pl-user').value, $('#pl-pass').value); toast('Credenciais salvas neste aparelho'); };
@@ -2159,6 +2144,18 @@ async function onClick(e) {
 
   try {
     if (action === 'details') { Details.open(id); return; }
+    if (action === 'site') {
+      const m = registry.get(id) || (S.my.watched.get(id) || {}).movie;
+      const url = Playlist.siteFor(m);
+      if (!url) { toast('Configure “Seu site de filmes” na sua conta (bolinha no canto)'); return; }
+      // abre primeiro (precisa ser no mesmo toque para o navegador não bloquear), depois copia o nome
+      window.open(url, '_blank', 'noopener');
+      if (!Playlist.siteHasSearch() && navigator.clipboard) {
+        navigator.clipboard.writeText(m.title).then(() => toast(`<b>${esc(m.title)}</b> copiado — cole na busca do seu site`)).catch(() => toast(`Procure por <b>${esc(m.title)}</b> no seu site`));
+      }
+      pop(e, btn, { count: 24 });
+      return;
+    }
     if (action === 'play') {
       const m = registry.get(id) || await full(id);
       const url = Playlist.urlFor(Playlist.find(m));
@@ -2257,7 +2254,7 @@ function boot() {
   Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   // playlist pessoal (fica só neste aparelho)
-  Playlist.load().then(() => Playlist.savedUrl()).then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
+  Playlist.load().then(() => Playlist.loadSite()).then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
   Router.fromHash(); // guarda convite do link antes do login
 
   document.addEventListener('click', onClick);

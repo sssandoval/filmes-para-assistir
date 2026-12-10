@@ -1453,3 +1453,7 @@ html.home-locked body { overscroll-behavior: none; }
 .cbox__text b { color: var(--text); }
 .pl__step2 { display: grid; gap: 8px; justify-items: start; padding: 12px; border: 1px solid var(--gold); border-radius: 8px; background: rgba(224, 176, 74, .06); }
 .pl__step2 p { margin: 0; }
+.pl__adv { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; }
+.pl__adv > summary { cursor: pointer; font-size: .9rem; color: #cfc8b8; }
+.pl__adv[open] > summary { margin-bottom: 4px; }
+.pl code { font-size: .8em; color: var(--text); }
