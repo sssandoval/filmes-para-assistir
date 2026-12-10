@@ -1103,3 +1103,49 @@ html.home-locked, html.home-locked body { overflow: hidden; height: 100%; oversc
 @media (prefers-reduced-motion: reduce) {
   .home-scroller { scroll-snap-type: y mandatory; scroll-behavior: auto; }
 }
+
+/* =========================================================================
+   v10 — títulos que sempre cabem na coluna (container queries)
+   A fonte é o menor entre: o tamanho de sempre, o que faz a palavra mais
+   longa (--lw) caber na largura, e o que limita títulos longos (--tl) a ~3 linhas.
+   ========================================================================= */
+.fit-title { overflow-wrap: break-word; hyphens: manual; }
+.reel__text, .details__info, .merge-result__info, .mt-card__info, .mt-done, .mt-chosen { container-type: inline-size; }
+.details__info { flex: 1 1 0; }
+.mo__inner { width: min(380px, 100%); container-type: inline-size; }
+
+.reel__title {
+  font-size: clamp(1.8rem, min(12vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(470cqi / var(--tl, 16))), 4.6rem);
+}
+.details__title {
+  font-size: clamp(1.6rem, min(9vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(420cqi / var(--tl, 16))), 3rem);
+}
+.merge-result__title {
+  font-size: clamp(1.9rem, min(12vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(480cqi / var(--tl, 16))), 4.6rem);
+}
+.mt-card__info h3 {
+  font-size: clamp(1.3rem, min(calc(100cqi / (var(--lw, 8) * 0.56)), calc(330cqi / var(--tl, 16))), 2.1rem);
+}
+.mt-done__title.fit-title {
+  font-size: clamp(1.8rem, min(10vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(420cqi / var(--tl, 16))), 3.4rem);
+}
+.mo__name { font-size: clamp(1.2rem, min(calc(100cqi / (var(--lw, 8) * 0.56)), calc(330cqi / var(--tl, 16))), 1.7rem); }
+
+@media (min-width: 900px) {
+  /* coluna do texto com largura definida (necessário para medir) e que encolhe se faltar espaço */
+  .reel__text { flex: 0 1 620px; width: 620px; }
+  .reel__title {
+    font-size: clamp(2.2rem, min(6.4vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(520cqi / var(--tl, 16))), 7.4rem);
+  }
+  .merge-result__title {
+    font-size: clamp(2.2rem, min(5vw, calc(100cqi / (var(--lw, 8) * 0.56)), calc(520cqi / var(--tl, 16))), 4.6rem);
+  }
+}
+@media (min-width: 900px) {
+  /* telas largas: o layout usa mais largura e margens fixas (antes a coluna do texto encolhia) */
+  .reel__layout {
+    max-width: 1480px;
+    padding-left: clamp(40px, 5vw, 96px); padding-right: clamp(40px, 5vw, 96px);
+    gap: clamp(40px, 5vw, 100px);
+  }
+}

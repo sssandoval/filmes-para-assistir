@@ -39,6 +39,12 @@ function toast(msg, action) {
   clearTimeout(toastT);
   toastT = setTimeout(() => el.classList.remove('show'), action ? 6500 : 2800);
 }
+/** variáveis para o título caber na coluna: palavra mais longa (--lw) e tamanho total (--tl) */
+const titleVars = (t) => {
+  const s = String(t || '');
+  const lw = Math.max(4, ...s.split(/\s+/).map((w) => w.length));
+  return `--lw:${lw};--tl:${Math.max(8, s.length)}`;
+};
 const starsHTML = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`;
 
 /* registro de filmes vistos pela interface (para as ações acharem o objeto) */
@@ -466,7 +472,7 @@ const Home = {
           ${posterHTML(mv, 'reel__poster', 'w780')}
           <div class="reel__text">
             <p class="reel__index"><b>${pad2(i + 1)}</b><span class="reel__seen">Já visto</span><span class="reel__partner" hidden></span></p>
-            <h2 class="reel__title">${esc(mv.title)}</h2>
+            <h2 class="reel__title fit-title" style="${titleVars(mv.title)}">${esc(mv.title)}</h2>
             ${mv.original ? `<p class="reel__orig">${esc(mv.original)}</p>` : ''}
             <dl class="reel__facts">
               ${mv.vote ? `<div><dt>Nota</dt><dd class="gold">${fmtVote(mv.vote)}</dd></div>` : ''}
@@ -547,7 +553,7 @@ const Details = {
       <div class="details__head">
         ${posterHTML(mv, 'poster--details', 'w342')}
         <div class="details__info">
-          <h2 class="details__title">${esc(mv.title)}</h2>
+          <h2 class="details__title fit-title" style="${titleVars(mv.title)}">${esc(mv.title)}</h2>
           ${mv.original ? `<p class="details__orig">${esc(mv.original)}</p>` : ''}
           <div class="details__meta">
             ${mv.vote ? `<span class="gold">Nota ${fmtVote(mv.vote)}</span>` : ''}
@@ -607,7 +613,7 @@ async function openRating(id) {
   let stars = w.rating || 0;
   Sheet.open(`<div class="rate" data-id="${esc(id)}">
     <p class="kicker">Sua avaliação</p>
-    <h2 class="details__title">${esc(base.title)}</h2>
+    <h2 class="details__title fit-title" style="${titleVars(base.title)}">${esc(base.title)}</h2>
     <div class="rate__stars" role="radiogroup" aria-label="Nota de 1 a 5">
       ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} estrela${n > 1 ? 's' : ''}" class="${n <= stars ? 'on' : ''}">★</button>`).join('')}
     </div>
@@ -815,7 +821,7 @@ const Match = {
       <span class="mt-stamp mt-stamp--yes">Quero</span>
       <span class="mt-stamp mt-stamp--no">Passo</span>
       <div class="mt-card__info">
-        <h3>${esc(m.title)}</h3>
+        <h3 class="fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h3>
         <p class="mt-card__meta">${esc([m.year, (m.genres || []).slice(0, 2).join(' / '), m.vote ? 'nota ' + fmtVote(m.vote) : null].filter(Boolean).join(' · '))}</p>
         ${m.overview ? `<p class="mt-card__ov">${esc(m.overview)}</p>` : ''}
       </div>
@@ -865,7 +871,7 @@ const Match = {
     return `<div class="mt-chosen" data-id="${esc(m.id)}">
       <p class="kicker">Filme da noite</p>
       ${posterHTML(m, 'mt-chosen__poster', 'w500')}
-      <h2 class="mt-done__title">${esc(m.title)}</h2>
+      <h2 class="mt-done__title fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h2>
       <p class="muted">${esc([m.year, (m.genres || []).slice(0, 3).join(' / ')].filter(Boolean).join(' · '))} — já está na lista do casal.</p>
       <div class="mt-done__actions">
         <button class="btn btn--primary" data-action="details" type="button"><i data-lucide="tv"></i><span>Onde assistir</span></button>
@@ -937,7 +943,7 @@ const Match = {
       <p class="mo__kicker">${esc(myName().split(/\s+/)[0])} + ${esc(partnerName().split(/\s+/)[0])}</p>
       <h2 class="mo__title">Deu match!</h2>
       ${posterHTML(m, 'mo__poster', 'w500')}
-      <p class="mo__name">${esc(m.title)}</p>
+      <p class="mo__name fit-title" style="${titleVars(m.title)}">${esc(m.title)}</p>
       <div class="mo__actions">
         <button class="btn btn--primary" data-mo="close" type="button">Continuar deslizando</button>
         <button class="btn" data-mo="list" type="button">Ver ${total} match${total === 1 ? '' : 'es'}</button>
@@ -1139,7 +1145,7 @@ const Merge = {
       <div class="merge-result__grid">
         ${posterHTML(c, 'poster--result', 'w500')}
         <div class="merge-result__info">
-          <h2 class="merge-result__title">${esc(c.title)}</h2>
+          <h2 class="merge-result__title fit-title" style="${titleVars(c.title)}">${esc(c.title)}</h2>
           <p class="hero__meta">${c.vote ? `<span class="gold">Nota ${fmtVote(c.vote)}</span>` : ''}<span>${esc(c.year || '')}</span>${fmtRuntime(c.runtime) ? `<span>${fmtRuntime(c.runtime)}</span>` : ''}<span>${esc((c.genres || []).slice(0, 3).join(' / '))}</span></p>
           <div class="compat">
             <div class="compat__head"><span>Compatibilidade</span><b>${r.compat}%</b></div>
