@@ -79,6 +79,60 @@ export function computeStats(entries, period = 'week', cmp = null) {
   };
 }
 
+/* -------------------------------------------------------------------------
+   Curiosidades do tempo de tela: [minutos por unidade, singular, plural]
+   A cada recap são sorteadas 3, só entre as que dão um número que faça sentido.
+   ------------------------------------------------------------------------- */
+const CURIOSITIES = [
+  [60, 'ponte aérea Rio–SP', 'pontes aéreas Rio–SP'],
+  [105, 'jogo de futebol com intervalo', 'jogos de futebol com intervalo'],
+  [3.5, 'música seguida', 'músicas seguidas'],
+  [45, 'episódio de série', 'episódios de série'],
+  [50, 'capítulo de novela', 'capítulos de novela'],
+  [3, 'pacote de pipoca de micro-ondas', 'pacotes de pipoca de micro-ondas'],
+  [3, 'miojo preparado', 'miojos preparados'],
+  [92, 'volta da Estação Espacial ao redor da Terra', 'voltas da Estação Espacial ao redor da Terra'],
+  [126, 'maratona olímpica (no ritmo do campeão)', 'maratonas olímpicas (no ritmo do campeão)'],
+  [480, 'noite de sono de 8 horas', 'noites de sono de 8 horas'],
+  [360, 'viagem de carro de São Paulo ao Rio', 'viagens de carro de São Paulo ao Rio'],
+  [600, 'voo de São Paulo a Lisboa', 'voos de São Paulo a Lisboa'],
+  [780, 'voo de São Paulo a Tóquio (só a 1ª perna)', 'voos de São Paulo a Tóquio (só a 1ª perna)'],
+  [686, 'maratona de O Senhor dos Anéis (versão estendida)', 'maratonas de O Senhor dos Anéis (versão estendida)'],
+  [194, 'sessão de Titanic', 'sessões de Titanic'],
+  [47, 'audição completa de Abbey Road', 'audições completas de Abbey Road'],
+  [6, 'vez Bohemian Rhapsody no repeat', 'vezes Bohemian Rhapsody no repeat'],
+  [90, 'corrida de Fórmula 1', 'corridas de Fórmula 1'],
+  [135, 'jogo da NBA', 'jogos da NBA'],
+  [120, 'show de 2 horas', 'shows de 2 horas'],
+  [70, 'desfile de escola de samba', 'desfiles de escola de samba'],
+  [50, 'aula de faculdade', 'aulas de faculdade'],
+  [10, 'banho demorado', 'banhos demorados'],
+  [360, 'livro de 300 páginas lido', 'livros de 300 páginas lidos'],
+  [60, 'caminhada de 5 km', 'caminhadas de 5 km'],
+  [10, 'partida de xadrez rápido', 'partidas de xadrez rápido'],
+  [25, 'pomodoro de foco', 'pomodoros de foco'],
+  [22, 'episódio de Friends', 'episódios de Friends'],
+  [5200, 'maratona completa de Friends', 'maratonas completas de Friends'],
+  [4560, 'viagem da Apollo 11 até a Lua', 'viagens da Apollo 11 até a Lua'],
+  [1440, 'dia inteiro sem dormir', 'dias inteiros sem dormir'],
+  [30, 'pizza assada no forno', 'pizzas assadas no forno'],
+  [15, 'café coado com calma', 'cafés coados com calma'],
+  [165, 'final de Wimbledon', 'finais de Wimbledon'],
+  [8, 'volta de montanha-russa (com fila curta)', 'voltas de montanha-russa (com fila curta)'],
+  [480, 'viagem de ônibus de São Paulo a BH', 'viagens de ônibus de São Paulo a BH'],
+  [40, 'partida de videogame', 'partidas de videogame'],
+  [2, 'vídeo curto no celular', 'vídeos curtos no celular'],
+  [240, 'churrasco de domingo', 'churrascos de domingo'],
+  [100, 'jogo de vôlei de cinco sets', 'jogos de vôlei de cinco sets'],
+];
+function pickCuriosities(minutes, n) {
+  const ok = CURIOSITIES
+    .map(([per, one, many]) => { const q = Math.round(minutes / per); return [q, q === 1 ? one : many]; })
+    .filter(([q]) => q >= 1 && q <= 99999);
+  for (let i = ok.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ok[i], ok[j]] = [ok[j], ok[i]]; }
+  return ok.slice(0, n);
+}
+
 function personality(avg) {
   if (avg == null) return null;
   if (avg >= 7.9) return ['Crítico exigente', 'Você só dá play no que a crítica aplaude.'];
@@ -135,16 +189,14 @@ export function buildSlides(s, opts) {
       <div class="w-fan" data-anim>${fan}</div>`,
   });
 
-  const flights = Math.max(1, Math.round(s.minutes / 60));
   slides.push({
     theme: 't-blue', html: `${shapes('rings')}
       <p class="w-kicker" data-anim>Tempo de tela</p>
       <div class="w-mega" style="--d:${String(s.minutes).length}" data-anim><span data-count="${s.minutes}">0</span></div>
       <p class="w-unit" data-anim>minutos · ${fmtH(s.minutes)}</p>
+      <p class="w-kicker w-kicker--soft" data-anim>Dava para…</p>
       <ul class="w-list" data-anim>
-        <li><b>${flights}</b> ponte${flights > 1 ? 's' : ''} aérea${flights > 1 ? 's' : ''} Rio–SP</li>
-        <li><b>${Math.max(1, Math.round(s.minutes / 105))}</b> jogos de futebol</li>
-        <li><b>${Math.max(1, Math.round(s.minutes / 3.5))}</b> músicas seguidas</li>
+        ${pickCuriosities(s.minutes, 3).map(([n, label]) => `<li><b>${n.toLocaleString('pt-BR')}</b> ${esc(label)}</li>`).join('')}
       </ul>`,
   });
 

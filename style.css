@@ -1162,3 +1162,10 @@ html.home-locked, html.home-locked body { overflow: hidden; height: 100%; oversc
 /* % divide a linha com "dos filmes" */
 .w-pct { font-size: min(clamp(5rem, 30vw, 8rem), calc(74cqi / (var(--d, 3) * 0.62))); white-space: nowrap; }
 .w-list b { white-space: nowrap; }
+
+/* v12 — vírgula dos números grandes não invade o texto de baixo; curiosidades */
+.w-mega { padding-bottom: .02em; }
+.w-mega:has([data-decimals]) { margin-bottom: .2em; }   /* a vírgula desce abaixo da linha */
+.w-kicker--soft { margin-top: 10px; opacity: .7; font-size: 13px; }
+.w-list li { align-items: baseline; }
+.w-list b { min-width: 0; margin-right: 2px; }
