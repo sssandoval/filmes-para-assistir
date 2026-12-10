@@ -1350,3 +1350,42 @@ html.home-locked body { overscroll-behavior: none; }
   }
 }
 .mt-progress > span:first-child { white-space: nowrap; }
+
+/* =========================================================================
+   v17 — (1) app instalado no iPhone: página sempre um pouco maior que a tela
+   (quando ela é mais curta, o iOS sobe a barra fixa de baixo — Catálogo e Match)
+   (2) Match no computador: centralizado e grande, estilo Tinder desktop
+   ========================================================================= */
+@media (display-mode: standalone) {
+  body { min-height: calc(100vh + 1px); min-height: calc(100lvh + 1px); }
+}
+
+@media (min-width: 900px) {
+  #view-merge.is-swiping { padding-top: calc(var(--top-h) + 22px); }
+  #view-merge.is-swiping .page-head { display: none; }
+  #view-merge.is-swiping .casal-tabs { justify-content: center; max-width: 640px; margin: 0 auto 16px; }
+  #view-merge.is-swiping .match-app {
+    --mtw: min(560px, calc((100vh - var(--top-h) - 250px) * 0.6667));
+    max-width: none; display: flex; flex-direction: column; align-items: center;
+  }
+  #view-merge.is-swiping .mt-progress { width: var(--mtw); margin-bottom: 12px; }
+  #view-merge.is-swiping .mt-stack { width: var(--mtw); margin: 0; }
+  #view-merge.is-swiping .mt-actions { gap: 34px; margin-top: 18px; }
+  #view-merge.is-swiping .mt-btn { width: 72px; height: 72px; }
+  #view-merge.is-swiping .mt-btn svg { width: 32px; height: 32px; }
+  #view-merge.is-swiping .mt-btn--info { width: 52px; height: 52px; }
+  #view-merge.is-swiping .mt-card__info { padding: 26px; }
+  #view-merge.is-swiping .mt-card__info h3 { font-size: clamp(1.8rem, min(calc(100cqi / (var(--lw, 8) * 0.56)), calc(380cqi / var(--tl, 16))), 3.2rem); }
+  #view-merge.is-swiping .mt-card__ov { -webkit-line-clamp: 4; font-size: .95rem; }
+  .mt-keys { margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); letter-spacing: .06em; }
+}
+@media (max-width: 899px) { .mt-keys { display: none; } }
+/* v17.1 — "Encerrar" vira só o X em qualquer tela (cabe na linha do contador) */
+.mt-progress { flex-wrap: nowrap; gap: 8px; }
+.mt-partner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mt-endtop { width: 30px; padding: 0; justify-content: center; flex-shrink: 0; }
+.mt-endtop span { display: none; }
+.mt-count { flex-shrink: 0; }
+@media (min-width: 900px) {
+  #view-merge.is-swiping .match-app { --mtw: min(560px, calc((100vh - var(--top-h) - 270px) * 0.6667)); padding-bottom: 20px; }
+}

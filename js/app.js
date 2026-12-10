@@ -1214,7 +1214,7 @@ const Match = {
     return `<span>Filme <b>${pos + 1}</b> de ${len}</span>
       <span class="mt-partner">${esc(pn)} ${pp >= len ? 'terminou' : `está no ${pp + 1}`}</span>
       <button class="mt-count ${ms.length ? 'has' : ''}" data-mt="list" type="button"><i data-lucide="heart"></i>${ms.length} match${ms.length === 1 ? '' : 'es'}</button>
-      <button class="mt-endtop" data-mt="end" type="button" aria-label="Encerrar sessão"><i data-lucide="x"></i><span>Encerrar</span></button>`;
+      <button class="mt-endtop" data-mt="end" type="button" aria-label="Encerrar sessão" title="Encerrar sessão"><i data-lucide="x"></i><span>Encerrar</span></button>`;
   },
 
   startHTML() {
@@ -1250,7 +1250,7 @@ const Match = {
         <button class="mt-btn mt-btn--info" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
         <button class="mt-btn mt-btn--yes" data-mt="yes" type="button" aria-label="Quero ver"><i data-lucide="heart"></i></button>
       </div>
-`;
+      <p class="mt-keys">← passa · → quero · espaço: detalhes</p>`;
   },
 
   listHTML(ms, chooseable) {
@@ -1380,6 +1380,17 @@ const Match = {
       <h2 class="account__name">${ms.length ? `${ms.length} filme${ms.length === 1 ? '' : 's'} que os dois curtiram` : 'Nenhum match ainda'}</h2>
       <div class="litems">${this.listHTML(ms, true)}</div>
     </div>`);
+  },
+
+  initKeys() {
+    window.addEventListener('keydown', (e) => {
+      if (Router.current !== 'merge' || Casal.tab !== 'match' || e.target.closest('input, textarea')) return;
+      if ($('#sheet').classList.contains('open') || !$('#match-app .mt-card.is-top')) return;
+      if (!$('#match-overlay').hidden) { if (e.key === 'Escape' || e.key === 'Enter') $('#match-overlay').hidden = true; return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); this.decide(true); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); this.decide(false); }
+      else if (e.key === ' ') { e.preventDefault(); const id = $('#match-app .mt-card.is-top').dataset.id; Details.open(id); }
+    });
   },
 
   async handle(e) {
@@ -2057,7 +2068,7 @@ function showApp(signedIn) {
 
 function boot() {
   FXE().init && FXE().init();
-  Auth.init(); Home.init(); Casal.init(); Merge.init(); MyList.init(); Recap.init();
+  Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   Router.fromHash(); // guarda convite do link antes do login
 
