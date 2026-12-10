@@ -26,7 +26,14 @@ service cloud.firestore {
     function partnerLeaving(uid) {
       return request.resource.data.coupleId == null
         && resource.data.coupleId is string
-        && couple(resource.data.coupleId).members.hasAll([uid, me()]);
+        && couple(resource.data.coupleId).members.hasAll([uid, me()])
+        && !existsAfter(/databases/$(database)/documents/couples/$(resource.data.coupleId));
+    }
+    // sair do casal: só com o documento do casal apagado na mesma operação (ou já inexistente)
+    function leavingForReal() {
+      return request.resource.data.coupleId == null
+        && (resource.data.coupleId == null
+          || !existsAfter(/databases/$(database)/documents/couples/$(resource.data.coupleId)));
     }
     function validProfile() {
       return request.resource.data.keys().hasOnly(['name', 'coupleId', 'createdAt', 'photo'])
@@ -39,9 +46,11 @@ service cloud.firestore {
       allow read: if signedIn();
       allow delete: if signedIn() && uid == me();
       allow create: if signedIn() && uid == me() && validProfile() && request.resource.data.coupleId == null;
-      allow update: if signedIn() && (
+      // trava contra sobrescrever o perfil inteiro: "createdAt" nunca muda, e o casal só
+      // é zerado quando o casal é desfeito de verdade (documento do casal apagado junto)
+      allow update: if signedIn() && !changed().hasAny(['createdAt']) && (
         (uid == me() && validProfile()
-          && (!changed().hasAny(['coupleId']) || joining(uid) || request.resource.data.coupleId == null))
+          && (!changed().hasAny(['coupleId']) || joining(uid) || leavingForReal()))
         || (uid != me() && changed().hasOnly(['coupleId']) && (joining(uid) || partnerLeaving(uid)))
       );
 

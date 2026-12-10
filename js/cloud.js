@@ -72,16 +72,19 @@ onAuthStateChanged(auth, async (user) => {
 
   // garante o perfil (contas Google entram sem passar pelo cadastro)
   const ref = doc(db, 'users', user.uid);
+  // transação: lê SEMPRE do servidor (nunca do cache local, que pode estar vazio depois de
+  // "apagar dados do site") e só cria se o perfil realmente não existir — nunca sobrescreve
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists()) return;
+      tx.set(ref, {
         name: cleanName(signingUpName || user.displayName || user.email.split('@')[0]),
         coupleId: null,
         createdAt: Date.now(),
         photo: signingUpPhoto || user.photoURL || null, // contas Google já vêm com foto
       });
-    }
+    });
   } catch (e) { console.warn('perfil', e); }
 
   unsubs.profile = onSnapshot(ref, (s) => {
