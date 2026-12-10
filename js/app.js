@@ -45,6 +45,49 @@ const titleVars = (t) => {
   const lw = Math.max(4, ...s.split(/\s+/).map((w) => w.length));
   return `--lw:${lw};--tl:${Math.max(8, s.length)}`;
 };
+/** Janela de confirmação no visual do site (substitui o confirm() nativo). Resolve true/false. */
+function confirmBox({ title, text = '', ok = 'Confirmar', cancel = 'Cancelar', danger = false }) {
+  return new Promise((resolve) => {
+    const prevFocus = document.activeElement;
+    const el = document.createElement('div');
+    el.className = 'cbox';
+    el.innerHTML = `<div class="cbox__backdrop"></div>
+      <div class="cbox__panel" role="alertdialog" aria-modal="true" aria-labelledby="cbox-title" aria-describedby="cbox-text">
+        <h3 class="cbox__title" id="cbox-title">${title}</h3>
+        ${text ? `<p class="cbox__text" id="cbox-text">${text}</p>` : ''}
+        <div class="cbox__actions">
+          <button class="btn" data-cbox="0" type="button" data-own-pop>${esc(cancel)}</button>
+          <button class="btn ${danger ? 'btn--solid-danger' : 'btn--primary'}" data-cbox="1" type="button" data-own-pop>${esc(ok)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+    let done = false;
+    const close = (v) => {
+      if (done) return; done = true;
+      document.removeEventListener('keydown', onKey, true);
+      el.classList.remove('in'); el.classList.add('out');
+      setTimeout(() => { el.remove(); if (prevFocus && prevFocus.focus) prevFocus.focus(); }, 220);
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(document.activeElement !== el.querySelector('[data-cbox="0"]')); }
+      if (e.key === 'Tab') { // mantém o foco dentro da janela
+        const b = [...el.querySelectorAll('button')]; const i = b.indexOf(document.activeElement);
+        e.preventDefault(); b[(i + (e.shiftKey ? b.length - 1 : 1)) % b.length].focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const b = e.target.closest('[data-cbox]');
+      if (b) close(b.dataset.cbox === '1');
+      else if (e.target.classList.contains('cbox__backdrop')) close(false);
+    });
+    requestAnimationFrame(() => { el.classList.add('in'); el.querySelector('[data-cbox="1"]').focus(); });
+  });
+}
+
 const starsHTML = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`;
 
 /* registro de filmes vistos pela interface (para as ações acharem o objeto) */
@@ -274,7 +317,7 @@ const Invites = {
           toast('Link copiado');
         }
       } else if (act === 'leave') {
-        if (!confirm(`Desfazer o casal com ${partnerName()}? As listas pessoais continuam salvas.`)) return true;
+        if (!(await confirmBox({ title: `Desfazer o casal com ${esc(partnerName())}?`, text: 'Vocês deixam de ver as listas um do outro e o Match, o Merge e o diário ficam indisponíveis. As listas pessoais continuam salvas.', ok: 'Desfazer casal', danger: true }))) return true;
         await Cloud.leaveCouple();
         toast('Casal desfeito');
       }
@@ -296,7 +339,7 @@ const Invites = {
     if (S.profile.coupleId) { try { localStorage.removeItem(PENDING_KEY); } catch { /* ok */ } return; }
     const inv = await Cloud.getInvite(code).catch(() => null);
     if (!inv || inv.status !== 'open' || inv.from === S.user.uid) { try { localStorage.removeItem(PENDING_KEY); } catch { /* ok */ } return; }
-    if (confirm(`${inv.fromName} te convidou para ser o par dele(a) no site. Aceitar?`)) await this.join(code);
+    if (await confirmBox({ title: `${esc(inv.fromName)} te convidou`, text: 'Aceitar o convite e virar um casal no Filmes para Assistir? Vocês vão ver o que o outro assiste e liberar o Match e o Merge.', ok: 'Aceitar convite', cancel: 'Agora não' })) await this.join(code);
     else { try { localStorage.removeItem(PENDING_KEY); } catch { /* ok */ } }
   },
 };
@@ -411,7 +454,7 @@ const Home = {
       setTimeout(release, 420);
     }, { passive: false });
     window.addEventListener('keydown', (e) => {
-      if (Router.current !== 'home' || e.target.closest('input, textarea') || $('#sheet').classList.contains('open')) return;
+      if (Router.current !== 'home' || e.target.closest('input, textarea') || $('#sheet').classList.contains('open') || $('.cbox')) return;
       const dir = { ArrowDown: 1, PageDown: 1, ' ': 1, ArrowUp: -1, PageUp: -1 }[e.key];
       if (!dir) return;
       e.preventDefault();
@@ -899,7 +942,7 @@ const Agenda = {
     }
     const cancel = e.target.closest('[data-agenda-cancel]');
     if (cancel) {
-      if (confirm('Cancelar essa noite de filme para os dois?')) { await Cloud.cancelSession(cancel.dataset.agendaCancel).catch(() => {}); toast('Sessão cancelada'); }
+      if (await confirmBox({ title: 'Cancelar a noite de filme?', text: 'A sessão sai da agenda e da tela inicial dos dois.', ok: 'Cancelar sessão', cancel: 'Manter', danger: true })) { await Cloud.cancelSession(cancel.dataset.agendaCancel).catch(() => {}); toast('Sessão cancelada'); }
       return true;
     }
     return false;
@@ -1385,7 +1428,7 @@ const Match = {
   initKeys() {
     window.addEventListener('keydown', (e) => {
       if (Router.current !== 'merge' || Casal.tab !== 'match' || e.target.closest('input, textarea')) return;
-      if ($('#sheet').classList.contains('open') || !$('#match-app .mt-card.is-top')) return;
+      if ($('.cbox') || $('#sheet').classList.contains('open') || !$('#match-app .mt-card.is-top')) return;
       if (!$('#match-overlay').hidden) { if (e.key === 'Escape' || e.key === 'Enter') $('#match-overlay').hidden = true; return; }
       if (e.key === 'ArrowRight') { e.preventDefault(); this.decide(true); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); this.decide(false); }
@@ -1405,7 +1448,10 @@ const Match = {
       if (act === 'yes' || act === 'no') this.decide(act === 'yes');
       else if (act === 'list') this.showList();
       else if (act === 'start') await this.start(b);
-      else if (act === 'end') { if (confirm('Encerrar esta sessão para os dois?')) await Cloud.endMatch(); }
+      else if (act === 'end') {
+        const ms = this.m() ? this.matches(this.m()).length : 0;
+        if (await confirmBox({ title: 'Encerrar a sessão?', text: `A sessão termina para os dois${ms ? ` e os ${ms} match${ms === 1 ? '' : 'es'} desta rodada não serão guardados` : ''}. Dá para começar outra quando quiserem.`, ok: 'Encerrar', cancel: 'Continuar deslizando', danger: true })) await Cloud.endMatch();
+      }
       else if (act === 'new') { await Cloud.endMatch(); }
       else if (act === 'choose') {
         const id = b.closest('[data-id]').dataset.id;

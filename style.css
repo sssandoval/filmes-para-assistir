@@ -1389,3 +1389,38 @@ html.home-locked body { overscroll-behavior: none; }
 @media (min-width: 900px) {
   #view-merge.is-swiping .match-app { --mtw: min(560px, calc((100vh - var(--top-h) - 270px) * 0.6667)); padding-bottom: 20px; }
 }
+
+/* =========================================================================
+   v18 — janela de confirmação do site (no lugar do confirm nativo)
+   ========================================================================= */
+.cbox { position: fixed; inset: 0; z-index: 260; display: grid; place-items: center; padding: 20px; }
+.cbox__backdrop { position: absolute; inset: 0; background: rgba(5, 5, 4, .72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); opacity: 0; transition: opacity .22s ease; }
+.cbox__panel {
+  position: relative; width: min(420px, 100%);
+  display: grid; gap: 10px; padding: 24px 22px 20px;
+  background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 14px;
+  box-shadow: 0 40px 80px -20px #000;
+  opacity: 0; transform: translateY(14px) scale(.96);
+  transition: opacity .22s ease, transform .3s cubic-bezier(.2, .9, .3, 1.2);
+}
+.cbox.in .cbox__backdrop { opacity: 1; }
+.cbox.in .cbox__panel { opacity: 1; transform: none; }
+.cbox.out .cbox__panel { opacity: 0; transform: translateY(8px) scale(.98); transition-duration: .18s; }
+.cbox__title { margin: 0; font-family: var(--serif); font-weight: 400; font-size: 1.9rem; line-height: 1.05; }
+.cbox__text { margin: 0; color: #bdb6a7; font-size: .93rem; line-height: 1.45; }
+.cbox__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.cbox__actions .btn { min-width: 120px; }
+.btn--solid-danger { background: var(--red); border-color: var(--red); color: #fff; }
+.btn--solid-danger:hover { background: #f04431; border-color: #f04431; }
+@media (max-width: 480px) {
+  .cbox { align-items: end; padding: 12px 12px calc(12px + var(--safe-b)); }
+  .cbox__panel { width: 100%; }
+  .cbox__actions { flex-direction: column-reverse; }
+  .cbox__actions .btn { width: 100%; }
+}
+
+/* tela inicial do Match: instrução, gêneros e botão centralizados (título continua à esquerda) */
+.match-app { max-width: none; }
+.mt-start { max-width: 640px; margin: 8px auto 0; justify-items: center; text-align: center; }
+.mt-start .chips { justify-content: center; }
+.mt-start .btn--xl { margin: 0 auto; }
