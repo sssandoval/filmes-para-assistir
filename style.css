@@ -1451,3 +1451,5 @@ html.home-locked body { overscroll-behavior: none; }
 .pl__link input { flex: 1; min-width: 0; height: 38px; padding: 0 10px; background: none; border: 1px solid var(--line-2); border-radius: 4px; color: var(--text); font-size: 15px; outline: 0; }
 .pl__link input:focus { border-color: var(--text); }
 .cbox__text b { color: var(--text); }
+.pl__step2 { display: grid; gap: 8px; justify-items: start; padding: 12px; border: 1px solid var(--gold); border-radius: 8px; background: rgba(224, 176, 74, .06); }
+.pl__step2 p { margin: 0; }

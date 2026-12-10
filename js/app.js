@@ -1938,6 +1938,11 @@ function playlistPanelHTML() {
       <input id="pl-url" type="url" inputmode="url" autocomplete="off" placeholder="Link da playlist (http://… ou https://…)" value="${esc(Playlist.url || '')}">
       <button class="btn btn--sm" id="pl-url-go" type="button"><i data-lucide="link"></i><span>${m && m.source === 'link' ? 'Atualizar' : 'Importar link'}</span></button>
     </div>
+    <div class="pl__step2" id="pl-step2" hidden>
+      <p class="small"><b>Passo 2:</b> quando o download terminar, selecione o arquivo baixado (geralmente em <i>Downloads</i> ou no app <i>Arquivos</i>).</p>
+      <label class="btn btn--primary"><input type="file" id="pl-file2" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain,*/*" hidden><i data-lucide="folder-open"></i><span>Selecionar o arquivo baixado</span></label>
+      <p class="muted small">No Chrome do computador dá para pular este passo: em <i>Configurações do site → Conteúdo não seguro → Permitir</i>, o site passa a ler o link http direto.</p>
+    </div>
     <div class="pl__paste" id="pl-paste" hidden>
       <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
       <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
@@ -1975,23 +1980,39 @@ function bindPlaylistPanel() {
   if (go) go.onclick = async () => {
     const url = $('#pl-url').value.trim();
     if (!/^https?:\/\//i.test(url)) { toast('Cole um link que comece com http:// ou https://'); return; }
-    if (Playlist.needsProxy(url)) {
-      const okGo = await confirmBox({
-        title: 'Baixar pelo servidor do site?',
-        text: 'Links <b>http</b> não podem ser lidos direto pelo navegador, então a playlist será baixada pelo servidor do site (outro endereço de internet, geralmente fora do Brasil). Alguns provedores bloqueiam ou suspendem contas quando isso acontece. Nada fica salvo no servidor. Se preferir não arriscar, use “Importar arquivo”.',
-        ok: 'Baixar mesmo assim', cancel: 'Cancelar',
-      });
-      if (!okGo) return;
-    }
-    go.disabled = true; $('span', go).textContent = 'Baixando…';
+    go.disabled = true; $('span', go).textContent = 'Lendo…';
     try {
-      const { n, via } = await Playlist.importUrl(url);
-      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes${via === 'servidor' ? ' (via servidor)' : ''}`);
+      const { n } = await Playlist.importUrl(url);
+      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes`);
       refresh();
+      return;
     } catch (err) {
-      toast(esc(err.message || 'Não consegui baixar a playlist'));
       go.disabled = false; $('span', go).textContent = 'Importar link';
+      if (err.code !== 'BLOCKED') { toast(esc(err.message || 'Não consegui ler a playlist')); return; }
     }
+    // o navegador bloqueou a leitura direta (link http em site https): baixa no próprio aparelho
+    const okGo = await confirmBox({
+      title: 'Abrir o link para baixar?',
+      text: 'O navegador não deixa o site ler links <b>http</b> sozinho. Vamos abrir o link no seu aparelho para baixar a playlist — o navegador pode avisar que o site ou o download <b>não são seguros</b>; se quiser continuar, é só confirmar. Depois, toque em <b>“Selecionar o arquivo baixado”</b>.',
+      ok: 'Abrir e baixar', cancel: 'Cancelar',
+    });
+    if (!okGo) return;
+    // abre direto no aparelho (mesmo IP do usuário); sem servidor no meio
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.download = 'playlist.m3u';
+    document.body.appendChild(a); a.click(); a.remove();
+    const step = $('#pl-step2');
+    if (step) { step.hidden = false; step.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  };
+  const pick = $('#pl-file2');
+  if (pick) pick.onchange = async () => {
+    const file = pick.files && pick.files[0]; pick.value = '';
+    if (!file) return;
+    try {
+      const n = await Playlist.importText(await file.text(), 'link');
+      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes`);
+      refresh();
+    } catch (err) { toast(esc(err.message || 'Não consegui ler o arquivo')); }
   };
   const cs = $('#pl-creds-save');
   if (cs) cs.onclick = async () => { await Playlist.setCreds($('#pl-user').value, $('#pl-pass').value); toast('Credenciais salvas neste aparelho'); };
