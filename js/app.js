@@ -1204,6 +1204,7 @@ const Match = {
       this.bindDeck(M, pos);
     } else {
       $('#mt-progress').innerHTML = this.progressHTML(M, pos, ms);
+      icons();
     }
   },
 
@@ -1212,7 +1213,8 @@ const Match = {
     const pn = partnerName().split(/\s+/)[0];
     return `<span>Filme <b>${pos + 1}</b> de ${len}</span>
       <span class="mt-partner">${esc(pn)} ${pp >= len ? 'terminou' : `está no ${pp + 1}`}</span>
-      <button class="mt-count ${ms.length ? 'has' : ''}" data-mt="list" type="button"><i data-lucide="heart"></i>${ms.length} match${ms.length === 1 ? '' : 'es'}</button>`;
+      <button class="mt-count ${ms.length ? 'has' : ''}" data-mt="list" type="button"><i data-lucide="heart"></i>${ms.length} match${ms.length === 1 ? '' : 'es'}</button>
+      <button class="mt-endtop" data-mt="end" type="button" aria-label="Encerrar sessão"><i data-lucide="x"></i><span>Encerrar</span></button>`;
   },
 
   startHTML() {
@@ -1248,7 +1250,7 @@ const Match = {
         <button class="mt-btn mt-btn--info" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
         <button class="mt-btn mt-btn--yes" data-mt="yes" type="button" aria-label="Quero ver"><i data-lucide="heart"></i></button>
       </div>
-      <button class="btn btn--link mt-end" data-mt="end" type="button">Encerrar sessão</button>`;
+`;
   },
 
   listHTML(ms, chooseable) {

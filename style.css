@@ -1074,7 +1074,8 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
 /* =========================================================================
    v9 — catálogo com área de rolagem própria (encaixe nativo, fluido)
    ========================================================================= */
-html.home-locked, html.home-locked body { overflow: hidden; height: 100%; overscroll-behavior: none; }
+/* (trava de altura/rolagem no catálogo removida: no app do iPhone ela subia a barra de baixo) */
+html.home-locked body { overscroll-behavior: none; }
 .home-scroller {
   position: fixed; inset: 0; z-index: 1;
   overflow-y: auto; overflow-x: hidden;
@@ -1322,3 +1323,30 @@ html.home-locked, html.home-locked body { overflow: hidden; height: 100%; oversc
   #view-merge.is-swiping .mt-end { height: 30px; margin-top: 2px; font-size: .8rem; }
   #view-merge.is-swiping .mt-card__info h3 { font-size: clamp(1.5rem, min(calc(100cqi / (var(--lw, 8) * 0.56)), calc(380cqi / var(--tl, 16))), 2.5rem); }
 }
+
+/* v16 — "Encerrar" no topo da sessão de Match (no rodapé ficava atrás da barra no iPhone) */
+.mt-endtop {
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line-2); border-radius: 99px;
+  font-family: var(--mono); font-size: 11px; color: var(--muted);
+}
+.mt-endtop svg { width: 12px; height: 12px; }
+.mt-endtop:active { transform: scale(.94); }
+.mt-progress { flex-wrap: wrap; row-gap: 6px; }
+@media (max-width: 899px) {
+  #view-merge.is-swiping .mt-stack {
+    width: min(100%, calc((100svh - var(--top-h) - var(--bnav-h) - var(--safe-t) - var(--safe-b) - 200px) * 0.6667));
+  }
+  #view-merge.is-swiping .match-app { padding-bottom: 12px; }
+}
+@media (max-width: 899px) {
+  .mt-progress { flex-wrap: nowrap; gap: 8px; }
+  .mt-partner { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mt-endtop { width: 30px; padding: 0; justify-content: center; flex-shrink: 0; }
+  .mt-endtop span { display: none; }   /* no celular só o ✕ (com rótulo acessível) */
+  .mt-count { flex-shrink: 0; }
+  #view-merge.is-swiping .mt-stack {
+    width: min(100%, calc((100svh - var(--top-h) - var(--bnav-h) - var(--safe-t) - var(--safe-b) - 176px) * 0.6667));
+  }
+}
+.mt-progress > span:first-child { white-space: nowrap; }
