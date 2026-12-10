@@ -100,6 +100,8 @@ export const Playlist = {
     try {
       const data = await idbGet('playlist');
       this.creds = (await idbGet('creds')) || null;
+      this.url = (await idbGet('url')) || '';
+      this.syncedAt = (await idbGet('synced')) || 0;
       this.set(data ? data.entries : [], data ? data.meta : null);
     } catch { this.set([], null); }
     this.ready = true;
@@ -135,9 +137,54 @@ export const Playlist = {
   },
 
   url: null,
+  syncedAt: 0, // versão da conta que este aparelho já tem
+  async setSynced(t) { this.syncedAt = t || 0; await idbSet('synced', t || undefined); },
   async savedUrl() { if (this.url == null) this.url = (await idbGet('url').catch(() => null)) || ''; return this.url; },
 
   async rememberUrl(url) { await idbSet('url', url); this.url = url; },
+
+  /**
+   * Lê a playlist DIRETO do link, no próprio aparelho (sem servidor, sem download).
+   * Link http em site https só funciona se o navegador permitir (Chrome do computador:
+   * Configurações do site → Conteúdo não seguro → Permitir). Senão: erro code 'BLOCKED'.
+   */
+  async importUrl(url) {
+    const u = new URL(String(url).trim());
+    await this.rememberUrl(u.href);
+    let text;
+    try {
+      const r = await fetch(u.href, { cache: 'no-store' });
+      if (!r.ok) throw Object.assign(new Error(`O servidor da playlist respondeu ${r.status}.`), { code: 'HTTP' });
+      text = await r.text();
+    } catch (e) {
+      if (e && e.code === 'HTTP') throw e;
+      throw Object.assign(new Error('O navegador bloqueou a leitura desse link.'), { code: 'BLOCKED' });
+    }
+    if (!/#EXTINF/i.test(text)) throw new Error('O link não parece ser uma playlist .m3u.');
+    return { n: await this.importText(text, 'link') };
+  },
+
+  /* ---------- formato compacto para sincronizar com a conta ---------- */
+  /** a maioria dos links é http://servidor/movie/USUÁRIO/SENHA/<código>: guarda o começo uma vez só */
+  exportCompact() {
+    const counts = new Map();
+    for (const e of this.entries.slice(0, 2000)) {
+      const m = e.u.match(/^(https?:\/\/[^/]+\/movie\/[^/]+\/[^/]+\/)/i);
+      if (m) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+    }
+    const base = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const rows = this.entries.map((e) => (base && e.u.startsWith(base) ? [e.t, e.y || 0, e.u.slice(base.length)] : [e.t, e.y || 0, e.u, 1]));
+    return { base, json: JSON.stringify(rows), meta: this.meta, creds: this.creds, site: this.site || '' };
+  },
+  async importCompact({ base, json, meta, creds, site }) {
+    const rows = JSON.parse(json);
+    // guarda o nome original; a chave de busca é refeita aqui
+    const entries = rows.map((r) => ({ n: normTitle(cleanRaw(r[0]).title), y: r[1] || null, u: r[3] ? r[2] : base + r[2], t: r[0] }));
+    await idbSet('playlist', { entries, meta });
+    this.set(entries, meta);
+    this.creds = creds || null; await idbSet('creds', this.creds || undefined);
+    if (site && !this.site) await this.setSite(site);
+  },
 
   /* ---------- "seu site de filmes": só redireciona, não baixa nada ---------- */
   site: '',
@@ -153,29 +200,6 @@ export const Playlist = {
       .replace(/\{ano\}/gi, rep(movie.year || ''));
   },
   siteHasSearch() { return /\{(titulo|title|nome|original)\}/i.test(this.site); },
-
-  /**
-   * Importa por link, lendo DIRETO do aparelho (sem servidor no meio).
-   * Se o navegador bloquear (link http em site https, ou servidor sem permissão de leitura),
-   * lança um erro com code 'BLOCKED' — aí o site abre o link para download no próprio
-   * aparelho e a pessoa seleciona o arquivo baixado.
-   */
-  async importUrl(url) {
-    const u = new URL(String(url).trim());
-    await this.rememberUrl(u.href);
-    let text = null;
-    try {
-      const r = await fetch(u.href, { cache: 'no-store' });
-      if (!r.ok) throw Object.assign(new Error(`O servidor da playlist respondeu ${r.status}.`), { code: 'HTTP' });
-      text = await r.text();
-    } catch (e) {
-      if (e && e.code === 'HTTP') throw e;
-      throw Object.assign(new Error('O navegador bloqueou a leitura direta desse link.'), { code: 'BLOCKED' });
-    }
-    if (!/#EXTINF/i.test(text)) throw new Error('O link não parece ser uma playlist .m3u.');
-    const n = await this.importText(text, 'link');
-    return { n };
-  },
 
   async setCreds(user, pass) {
     this.creds = user || pass ? { user: String(user || '').trim(), pass: String(pass || '').trim() } : null;

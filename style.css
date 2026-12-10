@@ -1457,3 +1457,7 @@ html.home-locked body { overscroll-behavior: none; }
 .pl__adv > summary { cursor: pointer; font-size: .9rem; color: #cfc8b8; }
 .pl__adv[open] > summary { margin-bottom: 4px; }
 .pl code { font-size: .8em; color: var(--text); }
+.pl__help { padding: 12px 14px; border: 1px solid var(--gold); border-radius: 8px; background: rgba(224, 176, 74, .06); font-size: .88rem; }
+.pl__help p { margin: 0 0 6px; } .pl__help ol { margin: 4px 0 6px; padding-left: 20px; } .pl__help li { margin: 2px 0; }
+.pl__site { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pl__site .kicker { margin: 0; }

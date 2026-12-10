@@ -45,10 +45,11 @@ service cloud.firestore {
         || (uid != me() && changed().hasOnly(['coupleId']) && (joining(uid) || partnerLeaving(uid)))
       );
 
-      // vistos e "quero ver"
+      // vistos, "quero ver" e a playlist privada
       match /{list}/{movieId} {
-        allow read: if signedIn() && (uid == me() || isPartner(uid));
-        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist'];
+        // o par só lê vistos e "quero ver"; a playlist (links e senhas) é só do dono
+        allow read: if signedIn() && (uid == me() || (isPartner(uid) && list in ['watched', 'watchlist']));
+        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist', 'playlist'];
 
         // "assistimos juntos": o par pode marcar o filme nos SEUS vistos (só isso)
         allow create: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)

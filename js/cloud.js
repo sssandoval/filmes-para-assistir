@@ -275,6 +275,42 @@ export async function leaveCouple() {
   await batch.commit();
 }
 
+/* ---------- playlist privada (só o dono lê): sincroniza entre os aparelhos ---------- */
+const PART = 300000; // caracteres por documento (limite do Firestore é ~1 MB em bytes; acentos ocupam mais)
+const plCol = () => collection(db, 'users', state.user.uid, 'playlist');
+export async function savePlaylistCloud(pack) {
+  const prev = await getDoc(doc(plCol(), 'meta')).catch(() => null);
+  const prevParts = prev && prev.exists() ? prev.data().parts || 0 : 0;
+  const parts = [];
+  for (let i = 0; i < pack.json.length; i += PART) parts.push(pack.json.slice(i, i + PART));
+  for (let i = 0; i < parts.length; i++) await setDoc(doc(plCol(), `c${i}`), { d: parts[i] });
+  const updatedAt = Date.now();
+  await setDoc(doc(plCol(), 'meta'), {
+    base: pack.base || '', parts: parts.length, count: pack.meta ? pack.meta.count : 0,
+    importedAt: pack.meta ? pack.meta.importedAt : Date.now(), source: (pack.meta && pack.meta.source) || '',
+    creds: pack.creds || null, site: pack.site || '', updatedAt,
+  });
+  for (let i = parts.length; i < prevParts; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
+  return updatedAt;
+}
+export async function playlistCloudMeta() {
+  const m = await getDoc(doc(plCol(), 'meta'));
+  return m.exists() ? m.data() : null;
+}
+export async function loadPlaylistCloud(meta) {
+  const parts = await Promise.all(Array.from({ length: meta.parts }, (_, i) => getDoc(doc(plCol(), `c${i}`))));
+  return {
+    base: meta.base, json: parts.map((p) => (p.exists() ? p.data().d : '')).join(''),
+    meta: { count: meta.count, importedAt: meta.importedAt, source: meta.source }, creds: meta.creds || null, site: meta.site || '',
+  };
+}
+export async function clearPlaylistCloud() {
+  const m = await getDoc(doc(plCol(), 'meta')).catch(() => null);
+  const n = m && m.exists() ? m.data().parts || 0 : 0;
+  for (let i = 0; i < n; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
+  await deleteDoc(doc(plCol(), 'meta')).catch(() => {});
+}
+
 /* ---------- noite de filme agendada ---------- */
 export async function scheduleSession(movie, at) {
   if (!state.couple) throw new Error('Convide seu par para agendar sessões.');
