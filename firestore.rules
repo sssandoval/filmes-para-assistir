@@ -49,6 +49,18 @@ service cloud.firestore {
       match /{list}/{movieId} {
         allow read: if signedIn() && (uid == me() || isPartner(uid));
         allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist'];
+
+        // "assistimos juntos": o par pode marcar o filme nos SEUS vistos (só isso)
+        allow create: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+          && request.resource.data.keys().hasOnly(['movie', 'watchedAt', 'together', 'addedBy'])
+          && request.resource.data.together == true
+          && request.resource.data.addedBy == me();
+        // se você já tinha visto, o par só liga/desliga o selo "juntos"
+        allow update: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+          && changed().hasOnly(['together']);
+        // desfazer: o par só apaga o que ele mesmo criou
+        allow delete: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+          && resource.data.addedBy == me();
       }
     }
 
@@ -79,7 +91,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/invites/$(cid)).data.status == 'open'
         && get(/databases/$(database)/documents/invites/$(cid)).data.from == request.resource.data.members[0];
       allow update: if signedIn() && me() in resource.data.members
-        && changed().hasOnly(['picks', 'lastMerge', 'updatedAt']);
+        && changed().hasOnly(['picks', 'lastMerge', 'updatedAt', 'match', 'matchCount']);
       allow delete: if signedIn() && me() in resource.data.members;
 
       // lista do casal e histórico de merges

@@ -37,7 +37,7 @@
     <nav class="topnav" aria-label="Navegação principal">
       <a href="#home" class="topnav__link" data-tab="home">Catálogo</a>
       <a href="#recap" class="topnav__link" data-tab="recap">Recap</a>
-      <a href="#merge" class="topnav__link" data-tab="merge">Merge</a>
+      <a href="#merge" class="topnav__link" data-tab="merge">Casal</a>
       <a href="#list" class="topnav__link" data-tab="list">Minha lista <span class="nbadge" id="list-badge" hidden>0</span></a>
     </nav>
     <button class="me-btn" id="me-btn" type="button" aria-label="Sua conta e convites">··</button>
@@ -139,14 +139,21 @@
     </section>
 
     <!-- ================= MERGE ================= -->
-    <section class="view" data-view="merge" id="view-merge" aria-label="Movie Merge">
+    <section class="view" data-view="merge" id="view-merge" aria-label="Casal">
       <div class="page-head" data-reveal>
-        <p class="kicker">Sessão para dois</p>
-        <h1 class="display">Movie <em>Merge</em></h1>
-        <p class="muted">Cada um escolhe um filme de que gosta — cada um do seu celular, se quiser. O merge lê enredo, temas, tom e direção dos dois e acha um terceiro filme que agrade ao casal.</p>
+        <p class="kicker" id="casal-kicker">Sessão de hoje</p>
+        <h1 class="display" id="casal-title">Deu <em>match</em></h1>
+        <p class="muted" id="casal-lede"></p>
+      </div>
+
+      <div class="seg casal-tabs" id="casal-tabs" role="tablist" hidden>
+        <button class="seg__btn" data-ctab="match" type="button" role="tab">Match</button>
+        <button class="seg__btn" data-ctab="merge" type="button" role="tab">Merge</button>
       </div>
 
       <div id="merge-gate" class="merge-gate" hidden></div>
+
+      <div id="match-app" class="match-app" hidden></div>
 
       <div id="merge-app" hidden>
         <div class="merge" data-reveal>
@@ -191,7 +198,7 @@
   <nav class="bnav" aria-label="Navegação">
     <a href="#home" class="bnav__item" data-tab="home"><i data-lucide="film"></i><span>Catálogo</span></a>
     <a href="#recap" class="bnav__item" data-tab="recap"><i data-lucide="calendar-days"></i><span>Recap</span></a>
-    <a href="#merge" class="bnav__item" data-tab="merge"><i data-lucide="users"></i><span>Merge</span></a>
+    <a href="#merge" class="bnav__item" data-tab="merge"><i data-lucide="heart-handshake"></i><span>Casal</span></a>
     <a href="#list" class="bnav__item" data-tab="list"><i data-lucide="bookmark"></i><span>Lista</span><span class="nbadge" id="list-badge-m" hidden>0</span></a>
   </nav>
 
@@ -205,6 +212,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="match-overlay" id="match-overlay" hidden></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>

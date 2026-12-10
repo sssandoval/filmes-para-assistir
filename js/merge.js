@@ -17,12 +17,27 @@ function describe(m) {
   ].filter(Boolean).join('\n');
 }
 
+// histórico de avaliações dos dois, para a IA calibrar o gosto
+function tasteText(taste, names) {
+  if (!taste) return '';
+  const part = (who, t) => {
+    if (!t) return '';
+    const l = [];
+    if (t.loved && t.loved.length) l.push(`- ${who} AMOU (4–5 estrelas): ${t.loved.slice(0, 8).join('; ')}`);
+    if (t.disliked && t.disliked.length) l.push(`- ${who} NÃO GOSTOU (1–2 estrelas): ${t.disliked.slice(0, 6).join('; ')}`);
+    return l.join('\n');
+  };
+  const txt = [part(names.a, taste.a), part(names.b, taste.b)].filter(Boolean).join('\n');
+  return txt ? `\nHISTÓRICO DE AVALIAÇÕES (use para calibrar o gosto de cada um; evite o que se parece com o que não gostaram):\n${txt}\n` : '';
+}
+
 /**
  * @param a,b filmes escolhidos (formato normalize)
  * @param names { a: 'Lucas', b: 'Maria Clara' }
  * @param exclude ids a evitar (já vistos pelos dois, sugestões anteriores)
+ * @param taste { a: { loved: [títulos], disliked: [títulos] }, b: {...} } — vem das avaliações
  */
-export async function runMerge(a, b, names, exclude = new Set()) {
+export async function runMerge(a, b, names, exclude = new Set(), taste = null) {
   const [A, B] = await Promise.all([TMDB.details(a.id), TMDB.details(b.id)]);
 
   // ---- 1. pool de candidatos por contexto
@@ -83,7 +98,7 @@ ${describe(A)}
 
 FILME DE ${names.b.toUpperCase()}:
 ${describe(B)}
-
+${tasteText(taste, names)}
 CANDIDATOS (id | título | ano | gêneros | nota | sinopse):
 ${top.map((c) => `${c.m.id} | ${c.m.title} | ${c.m.year || ''} | ${c.m.genres.join('/')} | ${c.m.vote || ''} | ${cut(c.m.overview, 170)}`).join('\n')}
 

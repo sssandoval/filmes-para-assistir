@@ -7,7 +7,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc,
-  updateDoc, deleteDoc, collection, onSnapshot, runTransaction, writeBatch, addDoc,
+  updateDoc, deleteDoc, collection, onSnapshot, runTransaction, writeBatch, addDoc, arrayUnion, increment,
 } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js';
 import { snapshot } from './tmdb.js';
 
@@ -170,10 +170,43 @@ export function authErrorMessage(e) {
 /* ---------- listas pessoais ---------- */
 const myCol = (list) => collection(db, 'users', state.user.uid, list);
 export async function markWatched(movie, watchedAt = Date.now()) {
-  await setDoc(doc(myCol('watched'), movie.id), { movie: snapshot(movie), watchedAt });
+  await setDoc(doc(myCol('watched'), movie.id), { movie: snapshot(movie), watchedAt }, { merge: true });
   if (state.my.watchlist.has(movie.id)) await deleteDoc(doc(myCol('watchlist'), movie.id));
 }
-export const unmarkWatched = (id) => deleteDoc(doc(myCol('watched'), id));
+export async function unmarkWatched(id) {
+  const mine = state.my.watched.get(id);
+  // se tinha sido "juntos" e fui eu que marquei para o par, desfaz lá também
+  const theirs = state.their.watched.get(id);
+  if (mine && mine.together && theirs && theirs.addedBy === state.user.uid && state.partnerId) {
+    await deleteDoc(doc(db, 'users', state.partnerId, 'watched', id)).catch(() => {});
+  }
+  await deleteDoc(doc(myCol('watched'), id));
+}
+
+/* ---------- avaliação (1 a 5 estrelas + frase opcional) ---------- */
+export async function rate(id, rating, review) {
+  const data = { rating: rating ? Math.max(1, Math.min(5, Math.round(rating))) : null, review: (review || '').trim().slice(0, 140) || null, ratedAt: Date.now() };
+  await updateDoc(doc(myCol('watched'), id), data);
+}
+
+/* ---------- "assistimos juntos": marca nos vistos dos dois ---------- */
+export async function setTogether(movie, on) {
+  const me = state.user.uid, pid = state.partnerId;
+  if (!pid) throw new Error('Convide seu par primeiro.');
+  const mineRef = doc(db, 'users', me, 'watched', movie.id);
+  const theirRef = doc(db, 'users', pid, 'watched', movie.id);
+  const theirs = state.their.watched.get(movie.id);
+  if (on) {
+    const when = (state.my.watched.get(movie.id) || {}).watchedAt || Date.now();
+    await setDoc(mineRef, { movie: snapshot(movie), watchedAt: when, together: true }, { merge: true });
+    if (theirs) await updateDoc(theirRef, { together: true });
+    else await setDoc(theirRef, { movie: snapshot(movie), watchedAt: when, together: true, addedBy: me });
+  } else {
+    await updateDoc(mineRef, { together: false });
+    if (theirs && theirs.addedBy === me) await deleteDoc(theirRef);
+    else if (theirs) await updateDoc(theirRef, { together: false });
+  }
+}
 export const addWatchlist = (movie) => setDoc(doc(myCol('watchlist'), movie.id), { movie: snapshot(movie), addedAt: Date.now() });
 export const removeWatchlist = (id) => deleteDoc(doc(myCol('watchlist'), id));
 
@@ -235,6 +268,39 @@ export async function leaveCouple() {
   c.members.forEach((uid) => batch.update(doc(db, 'users', uid), { coupleId: null }));
   batch.delete(doc(db, 'couples', c.id));
   await batch.commit();
+}
+
+/* ---------- Match (sessão de hoje): os dois deslizam o mesmo baralho ---------- */
+const coupleRef = () => doc(db, 'couples', state.couple.id);
+export async function startMatch(deck, genre) {
+  if (!state.couple) return;
+  const id = Date.now().toString(36);
+  const [a, b] = state.couple.members;
+  await updateDoc(coupleRef(), {
+    match: {
+      id, genre: String(genre || 'all'), startedBy: state.user.uid, startedAt: Date.now(),
+      deck, likes: { [a]: [], [b]: [] }, pos: { [a]: 0, [b]: 0 }, chosen: null, chosenAt: null,
+    },
+    updatedAt: Date.now(),
+  });
+}
+export async function swipe(index, movieId, like) {
+  if (!state.couple || !state.couple.match) return;
+  const me = state.user.uid;
+  const patch = { [`match.pos.${me}`]: index + 1, updatedAt: Date.now() };
+  if (like) patch[`match.likes.${me}`] = arrayUnion(movieId);
+  await updateDoc(coupleRef(), patch);
+}
+export async function chooseMatch(movie) {
+  if (!state.couple || !state.couple.match) return;
+  await updateDoc(coupleRef(), {
+    'match.chosen': movie.id, 'match.chosenAt': Date.now(), matchCount: increment(1), updatedAt: Date.now(),
+  });
+  await addCoupleList(movie).catch(() => {});
+}
+export async function endMatch() {
+  if (!state.couple) return;
+  await updateDoc(coupleRef(), { match: null, updatedAt: Date.now() });
 }
 
 /* ---------- merge compartilhado ---------- */

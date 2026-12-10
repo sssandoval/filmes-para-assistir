@@ -41,14 +41,35 @@ export function computeStats(entries, period = 'week', cmp = null) {
   const avgVote = voted.length ? voted.reduce((s, m) => s + m.vote, 0) / voted.length : null;
   const best = voted.slice().sort((a, b) => b.vote - a.vote)[0] || null;
 
+  // estrelas dadas (1 a 5) no período
+  const rated = list.filter((e) => e.rating);
+  const avgStars = rated.length ? rated.reduce((s, e) => s + e.rating, 0) / rated.length : null;
+  const topStar = rated.slice().sort((a, b) => b.rating - a.rating || b.watchedAt - a.watchedAt)[0] || null;
+
   let couple = null;
   if (cmp) {
     const mine = cmp.mine.filter(inP), theirs = cmp.theirs.filter(inP);
     const ids = new Set(mine.map((e) => e.movie.id));
-    couple = { myTotal: mine.length, theirTotal: theirs.length, common: theirs.filter((e) => ids.has(e.movie.id)).map((e) => e.movie) };
+    const theirMap = new Map(theirs.map((e) => [e.movie.id, e]));
+    // filmes que os dois avaliaram: nota média do casal, melhor filme e maior discordância
+    const pairs = mine.filter((e) => e.rating && theirMap.get(e.movie.id) && theirMap.get(e.movie.id).rating)
+      .map((e) => ({ movie: e.movie, a: e.rating, b: theirMap.get(e.movie.id).rating, ra: e.review, rb: theirMap.get(e.movie.id).review }));
+    const together = mine.filter((e) => e.together);
+    couple = {
+      myTotal: mine.length, theirTotal: theirs.length,
+      common: theirs.filter((e) => ids.has(e.movie.id)).map((e) => e.movie),
+      together: together.map((e) => e.movie),
+      togetherMinutes: together.reduce((s, e) => s + (e.movie.runtime || 110), 0),
+      pairs,
+      coupleAvg: pairs.length ? pairs.reduce((s, p) => s + p.a + p.b, 0) / (pairs.length * 2) : null,
+      bestPair: pairs.slice().sort((x, y) => (y.a + y.b) - (x.a + x.b))[0] || null,
+      disagree: pairs.filter((p) => Math.abs(p.a - p.b) >= 2).sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b))[0] || null,
+      agree: pairs.filter((p) => p.a === p.b).length,
+    };
   }
 
   return {
+    avgStars, topStar, rated: rated.length,
     period, total, minutes, movies, list,
     genres, topGenre, genrePct, badge: topGenre ? BADGES[topGenre] || 'Cinéfilo de carteirinha' : null,
     decades, topDecade: decades[0] ? +decades[0][0] : null,
@@ -208,6 +229,67 @@ export function buildSlides(s, opts) {
     });
   }
 
+  const stars = (n) => `<span class="w-stars">${'★'.repeat(n)}<span class="w-off">${'★'.repeat(5 - n)}</span></span>`;
+  const C = s.couple;
+
+  // filmes vistos JUNTOS (dado real do "assistimos juntos")
+  if (C && C.together.length) {
+    slides.push({
+      theme: 't-purple', html: `${shapes('circles')}
+        <p class="w-kicker" data-anim>Lado a lado</p>
+        <div class="w-mega" data-anim><span data-count="${C.together.length}">0</span></div>
+        <p class="w-unit" data-anim>${C.together.length === 1 ? 'filme juntos' : 'filmes juntos'}</p>
+        <p class="w-note" data-anim>${fmtH(C.togetherMinutes)} de sofá dividido. ${C.together.slice(0, 3).map((m) => esc(m.title)).join(' · ')}</p>`,
+    });
+  }
+
+  // notas: do casal (se os dois avaliaram) ou só suas
+  if (C && C.pairs.length) {
+    slides.push({
+      theme: 't-yellow', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>Nota média do casal</p>
+        <div class="w-mega" data-anim><span data-count="${C.coupleAvg.toFixed(1)}" data-decimals="1">0</span></div>
+        <p class="w-unit" data-anim>de 5 estrelas</p>
+        ${C.bestPair ? `<p class="w-note" data-anim>O favorito dos dois: <b>${esc(C.bestPair.movie.title)}</b> — ${esc(opts.name)} ${stars(C.bestPair.a)} · ${esc(opts.partnerName)} ${stars(C.bestPair.b)}</p>` : ''}
+        <p class="w-note" data-anim>${C.agree ? `Deram a mesma nota em ${C.agree} filme${C.agree > 1 ? 's' : ''}.` : ''}</p>`,
+    });
+    if (C.disagree) {
+      const d = C.disagree;
+      slides.push({
+        theme: 't-orange', html: `${shapes('stripes')}
+          <p class="w-kicker" data-anim>Onde vocês mais discordaram</p>
+          <div class="w-rec" data-anim>${poster(d.movie, 'w-rec__poster')}<div><h2 class="w-big w-big--sm">${esc(d.movie.title)}</h2></div></div>
+          <div class="w-vs w-vs--stars" data-anim>
+            <div><span>${esc(opts.name)}</span>${stars(d.a)}${d.ra ? `<em>“${esc(d.ra)}”</em>` : ''}</div>
+            <div><span>${esc(opts.partnerName)}</span>${stars(d.b)}${d.rb ? `<em>“${esc(d.rb)}”</em>` : ''}</div>
+          </div>`,
+      });
+    }
+  } else if (s.avgStars) {
+    slides.push({
+      theme: 't-yellow', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>${isCouple ? 'Vocês deram' : opts.who === 'partner' ? `${esc(opts.partnerName)} deu` : 'Você deu'} em média</p>
+        <div class="w-mega" data-anim><span data-count="${s.avgStars.toFixed(1)}" data-decimals="1">0</span></div>
+        <p class="w-unit" data-anim>estrelas em ${s.rated} filme${s.rated > 1 ? 's' : ''}</p>
+        ${s.topStar ? `<p class="w-note" data-anim>Nota máxima: <b>${esc(s.topStar.movie.title)}</b> ${stars(s.topStar.rating)}${s.topStar.review ? ` — “${esc(s.topStar.review)}”` : ''}</p>` : ''}`,
+    });
+  }
+
+  // conquistas (de todos os tempos)
+  if (opts.achievements && opts.achievements.length) {
+    const list = opts.achievements.filter((a) => opts.who === 'couple' ? a.scope === 'couple' : true);
+    const won = list.filter((a) => a.unlocked);
+    const next = list.filter((a) => !a.unlocked).sort((a, b) => (b.progress[0] / b.progress[1]) - (a.progress[0] / a.progress[1])).slice(0, Math.max(0, 6 - won.length));
+    slides.push({
+      theme: 't-ink', html: `${shapes('grid')}
+        <p class="w-kicker" data-anim>Conquistas · ${won.length} de ${list.length}</p>
+        <ul class="w-ach" data-anim>
+          ${won.slice(0, 6).map((a) => `<li class="is-won"><b>${esc(a.title)}</b><span>${esc(a.desc)}</span></li>`).join('')}
+          ${next.map((a) => `<li><b>${esc(a.title)}</b><span>${esc(a.desc)}</span><i style="--w:${Math.round((a.progress[0] / a.progress[1]) * 100)}%"></i><em>${a.progress[0]}/${a.progress[1]}</em></li>`).join('')}
+        </ul>`,
+    });
+  }
+
   if (opts.rec) slides.push(recSlide(opts.rec, s, opts));
 
   const tiles = [
@@ -222,10 +304,107 @@ export function buildSlides(s, opts) {
         <dl>${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
         ${s.badge ? `<p class="w-summary__badge">${esc(s.badge)}</p>` : ''}
       </div>
-      <button class="btn btn--link w-replay" data-recap="replay" type="button">Ver de novo</button>`,
+      <div class="w-actions" data-anim>
+        <button class="btn" data-recap="share" type="button"><span>Compartilhar no story</span></button>
+        <button class="btn btn--link w-replay" data-recap="replay" type="button">Ver de novo</button>
+      </div>`,
   });
   return slides;
 }
+
+/* -------------------------------------------------------------------------
+   Imagem 1080×1920 para story (Instagram/WhatsApp)
+   ------------------------------------------------------------------------- */
+function loadImg(src) {
+  return new Promise((resolve) => {
+    if (!src) { resolve(null); return; }
+    const im = new Image();
+    im.crossOrigin = 'anonymous';
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
+}
+
+export async function renderShareImage(s, opts) {
+  const W = 1080, H = 1920;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  try {
+    await Promise.all(['900 120px "Inter Tight"', '700 40px "Inter Tight"', '400 80px "Instrument Serif"', 'italic 400 80px "Instrument Serif"']
+      .map((f) => document.fonts.load(f)));
+  } catch { /* usa a fonte do sistema */ }
+
+  const BG = '#ff4632', FG = '#1a0603', AC = '#ffe14d';
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  // formas
+  g.fillStyle = 'rgba(26,6,3,0.10)';
+  g.beginPath(); g.arc(W - 40, 260, 420, 0, Math.PI * 2); g.fill();
+  g.fillStyle = AC;
+  g.beginPath(); g.arc(W - 120, H - 380, 190, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(26,6,3,0.12)'; g.lineWidth = 34;
+  g.beginPath(); g.arc(-60, 1100, 260, 0, Math.PI * 2); g.stroke();
+
+  const P = PERIODS[s.period].label.toLowerCase();
+  const who = opts.who === 'couple' ? `${opts.name} & ${opts.partnerName}` : opts.who === 'partner' ? opts.partnerName : opts.name;
+  g.fillStyle = FG; g.textBaseline = 'alphabetic';
+  g.font = '700 40px "Inter Tight", sans-serif';
+  g.fillText(`RECAP · ${P.toUpperCase()}`, 80, 150);
+  g.font = '900 96px "Inter Tight", sans-serif';
+  wrap(g, `${who},`, 80, 290, W - 160, 96);
+  g.fillStyle = 'rgba(26,6,3,0.55)';
+  const sub = opts.who === 'couple' ? 'a temporada de vocês em filmes.' : 'sua temporada em filmes.';
+  wrap(g, sub, 80, 290 + 100 * lines(g, `${who},`, W - 160), W - 160, 96);
+
+  // números
+  g.fillStyle = FG;
+  const row = (y, big, label) => {
+    g.font = '900 230px "Inter Tight", sans-serif'; g.fillText(String(big), 76, y);
+    const w = g.measureText(String(big)).width;
+    g.font = '800 54px "Inter Tight", sans-serif'; g.fillText(label, 76 + w + 30, y - 24);
+  };
+  row(840, s.total, s.total === 1 ? 'filme' : 'filmes');
+  row(1080, s.minutes, 'minutos');
+  g.font = '700 40px "Inter Tight", sans-serif';
+  g.fillText('GÊNERO DO PERÍODO', 80, 1180);
+  g.font = '900 88px "Inter Tight", sans-serif';
+  g.fillText(s.topGenre ? GENRES[s.topGenre] : '—', 80, 1270);
+  if (s.badge) {
+    g.font = '800 44px "Inter Tight", sans-serif';
+    const bw = g.measureText(s.badge).width + 60;
+    g.fillStyle = FG; roundRect(g, 80, 1310, bw, 84, 42); g.fill();
+    g.fillStyle = BG; g.fillText(s.badge, 110, 1367);
+  }
+
+  // capas
+  // "?cors=1" evita reaproveitar a cópia sem CORS do cache (que bloquearia o desenho no canvas)
+  const imgs = await Promise.all(s.movies.slice(0, 4).map((m) => loadImg(m.poster ? img(m.poster, 'w342') + '?cors=1' : null)));
+  const pw = 200, ph = 300, gap = 26, y0 = 1460;
+  imgs.forEach((im, i) => {
+    const x = 80 + i * (pw + gap);
+    g.save(); roundRect(g, x, y0, pw, ph, 14); g.clip();
+    if (im) g.drawImage(im, x, y0, pw, ph); else { g.fillStyle = 'rgba(26,6,3,0.2)'; g.fillRect(x, y0, pw, ph); }
+    g.restore();
+  });
+
+  g.fillStyle = FG;
+  g.font = 'italic 400 54px "Instrument Serif", serif';
+  g.fillText('Filmes para assistir', 80, H - 90);
+  return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+}
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function splitLines(g, text, maxW) {
+  const words = text.split(' '); const out = []; let line = '';
+  words.forEach((w) => { const t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; });
+  if (line) out.push(line);
+  return out;
+}
+function lines(g, text, maxW) { return splitLines(g, text, maxW).length; }
+function wrap(g, text, x, y, maxW, lh) { splitLines(g, text, maxW).forEach((l, i) => g.fillText(l, x, y + i * lh)); }
 
 function recSlide(rec, s, opts) {
   return {

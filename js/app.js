@@ -2,7 +2,8 @@
 import * as TMDB from './tmdb.js';
 import * as Cloud from './cloud.js';
 import { runMerge } from './merge.js';
-import { computeStats, buildSlides, PERIODS } from './recap.js';
+import { computeStats, buildSlides, PERIODS, renderShareImage } from './recap.js';
+import { computeAchievements } from './achievements.js';
 
 /* =========================================================================
    UTILS
@@ -29,13 +30,16 @@ const myName = () => (S.profile && S.profile.name) || 'Você';
 const partnerName = () => (S.partner && S.partner.name) || (S.couple && S.couple.names && S.couple.names[S.partnerId]) || 'Seu par';
 
 let toastT;
-function toast(msg) {
+function toast(msg, action) {
   const el = $('#toast');
-  el.innerHTML = `<span>${msg}</span>`;
+  el.innerHTML = `<span>${msg}</span>${action ? `<button class="toast__btn" type="button">${esc(action.label)}</button>` : ''}`;
+  el.classList.toggle('has-action', !!action);
+  if (action) $('.toast__btn', el).onclick = () => { el.classList.remove('show'); action.run(); };
   el.classList.add('show');
   clearTimeout(toastT);
-  toastT = setTimeout(() => el.classList.remove('show'), 2800);
+  toastT = setTimeout(() => el.classList.remove('show'), action ? 6500 : 2800);
 }
+const starsHTML = (n) => `<span class="stars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`;
 
 /* registro de filmes vistos pela interface (para as ações acharem o objeto) */
 const registry = new Map();
@@ -505,6 +509,7 @@ const Details = {
       </dl>` : ''}
       ${actionButtons({ couple: true, trailer: !!mv.trailer })}
       ${S.couple ? `<button class="btn btn--block btn--cl" data-action="couplelist" type="button"><i data-lucide="heart"></i><span>Lista do casal</span></button>` : ''}
+      ${rateBlockHTML(mv)}
       <h3 class="details__h">Onde assistir no Brasil</h3>
       ${loading ? '' : p && (p.flatrate.length || p.rent.length || p.buy.length)
         ? `${provRow('Assinatura', p.flatrate)}${provRow('Aluguel', p.rent)}${provRow('Compra', p.buy)}
@@ -522,6 +527,423 @@ const Details = {
 /* =========================================================================
    MERGE (compartilhado em tempo real)
    ========================================================================= */
+/* =========================================================================
+   AVALIAÇÃO + "ASSISTIMOS JUNTOS"
+   ========================================================================= */
+function rateBlockHTML(mv) {
+  const w = S.my.watched.get(mv.id), tw = S.their.watched.get(mv.id);
+  const pn = partnerName().split(/\s+/)[0];
+  const mine = w ? `<div class="rate-row">
+      <button class="btn" data-action="rate" type="button"><i data-lucide="star"></i><span>${w.rating ? `Sua nota ${starsHTML(w.rating)}` : 'Avaliar'}</span></button>
+      ${S.couple ? `<button class="btn btn--tg ${w.together ? 'is-on' : ''}" data-action="together" type="button"><i data-lucide="users"></i><span>${w.together ? 'Vimos juntos' : 'Assistimos juntos'}</span></button>` : ''}
+    </div>${w.review ? `<p class="rate-note">Você: “${esc(w.review)}”</p>` : ''}`
+    : `<button class="btn btn--link" data-action="rate" type="button">Já vi — avaliar</button>`;
+  const theirs = tw && tw.rating ? `<p class="rate-note">${esc(pn)} deu ${starsHTML(tw.rating)}${tw.review ? ` — “${esc(tw.review)}”` : ''}</p>` : '';
+  return `<div class="rate-block">${mine}${theirs}</div>`;
+}
+
+async function openRating(id) {
+  const base = registry.get(id) || (S.my.watched.get(id) || {}).movie;
+  if (!base) return;
+  const w = S.my.watched.get(id) || {};
+  const tw = S.their.watched.get(id);
+  const pn = partnerName().split(/\s+/)[0];
+  let stars = w.rating || 0;
+  Sheet.open(`<div class="rate" data-id="${esc(id)}">
+    <p class="kicker">Sua avaliação</p>
+    <h2 class="details__title">${esc(base.title)}</h2>
+    <div class="rate__stars" role="radiogroup" aria-label="Nota de 1 a 5">
+      ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} estrela${n > 1 ? 's' : ''}" class="${n <= stars ? 'on' : ''}">★</button>`).join('')}
+    </div>
+    <label class="field"><span>Uma frase (opcional)</span>
+      <textarea id="rate-review" maxlength="140" rows="2" placeholder="O que achou?">${esc(w.review || '')}</textarea>
+    </label>
+    ${S.couple ? `<label class="rate__together"><input type="checkbox" id="rate-together" ${w.together ? 'checked' : ''}><span>Assistimos juntos <small>— entra nos vistos de ${esc(pn)} também</small></span></label>` : ''}
+    ${tw && tw.rating ? `<p class="rate-note">${esc(pn)} deu ${starsHTML(tw.rating)}${tw.review ? ` — “${esc(tw.review)}”` : ''}</p>` : ''}
+    <div class="rate__actions">
+      <button class="btn btn--primary" id="rate-save" type="button" data-own-pop>Salvar</button>
+      ${w.rating ? '<button class="btn btn--link" id="rate-clear" type="button">Tirar a nota</button>' : ''}
+    </div>
+  </div>`);
+  const paint = () => $$('.rate__stars [data-star]').forEach((b) => b.classList.toggle('on', +b.dataset.star <= stars));
+  $('.rate__stars').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-star]'); if (!b) return;
+    stars = +b.dataset.star; paint();
+    const P = FXE().popcorn; if (P) P.burstFromElement(b, { count: 6 + stars * 3 });
+  });
+  const save = async (clear) => {
+    try {
+      const movie = S.my.watched.has(id) ? base : await full(id);
+      if (!S.my.watched.has(id)) await Cloud.markWatched(movie);
+      await Cloud.rate(id, clear ? null : stars || null, clear ? '' : $('#rate-review').value);
+      const tg = $('#rate-together');
+      if (tg && tg.checked !== !!w.together) await Cloud.setTogether(movie, tg.checked);
+      Sheet.close();
+      toast(clear ? 'Nota removida' : stars ? `Nota salva: ${starsHTML(stars)}` : 'Salvo');
+    } catch (err) { console.error(err); toast('Não consegui salvar a avaliação.'); }
+  };
+  $('#rate-save').addEventListener('click', () => save(false));
+  const cl = $('#rate-clear'); if (cl) cl.addEventListener('click', () => save(true));
+}
+
+/* "assistimos juntos" marcado pelo par: avisa e deixa desfazer */
+const TogetherNotice = {
+  key() { return `fpa_together_seen_${S.user && S.user.uid}`; },
+  check() {
+    if (!S.user || !S.partnerId) return;
+    let seen;
+    try { seen = new Set(JSON.parse(localStorage.getItem(this.key()) || '[]')); } catch { seen = new Set(); }
+    const fresh = [...S.my.watched.entries()].filter(([id, e]) => e.addedBy === S.partnerId && e.together && !seen.has(id));
+    if (!fresh.length) return;
+    fresh.forEach(([id]) => seen.add(id));
+    try { localStorage.setItem(this.key(), JSON.stringify([...seen].slice(-300))); } catch { /* ok */ }
+    const recent = fresh.filter(([, e]) => Date.now() - e.watchedAt < 3 * 86400000);
+    if (!recent.length) return;
+    const [id, e] = recent[recent.length - 1];
+    toast(`${esc(partnerName().split(/\s+/)[0])} marcou que vocês viram <b>${esc(e.movie.title)}</b> juntos`, {
+      label: 'Desfazer', run: () => Cloud.unmarkWatched(id).then(() => toast('Desfeito')).catch(() => toast('Não consegui desfazer')),
+    });
+  },
+};
+
+/* conquistas: avisa quando uma nova é desbloqueada */
+const Ach = {
+  ready: false,
+  list() {
+    const mine = [...S.my.watched.values()].filter((e) => e.movie);
+    const theirs = [...S.their.watched.values()].filter((e) => e.movie);
+    return computeAchievements(mine, theirs, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
+  },
+  key() { return `fpa_ach_${S.user && S.user.uid}`; },
+  arm() {
+    this.ready = false;
+    clearTimeout(this.t);
+    // espera os dados chegarem para não "desbloquear" tudo de uma vez no login
+    this.t = setTimeout(() => {
+      if (!S.user) return;
+      let stored = null;
+      try { stored = JSON.parse(localStorage.getItem(this.key()) || 'null'); } catch { /* ok */ }
+      if (!stored) { try { localStorage.setItem(this.key(), JSON.stringify(this.list().filter((a) => a.unlocked).map((a) => a.id))); } catch { /* ok */ } }
+      this.ready = true;
+      this.check();
+    }, 4500);
+  },
+  check() {
+    if (!this.ready || !S.user) return;
+    let stored;
+    try { stored = new Set(JSON.parse(localStorage.getItem(this.key()) || '[]')); } catch { stored = new Set(); }
+    const won = this.list().filter((a) => a.unlocked && !stored.has(a.id));
+    if (!won.length) return;
+    won.forEach((a) => stored.add(a.id));
+    try { localStorage.setItem(this.key(), JSON.stringify([...stored])); } catch { /* ok */ }
+    const a = won[won.length - 1];
+    const show = () => {
+      // não cobre um aviso com botão (ex.: "Desfazer" do assistimos juntos)
+      if ($('#toast').classList.contains('show') && $('#toast').classList.contains('has-action')) { setTimeout(show, 1500); return; }
+      toast(`Conquista desbloqueada: <b>${esc(a.title)}</b>`);
+    };
+    setTimeout(show, 400);
+    const P = FXE().popcorn; if (P) P.burst(innerWidth / 2, innerHeight * 0.7, { count: 50, power: 1.2, spread: 1.6, inherit: false });
+  },
+};
+
+/* =========================================================================
+   CASAL — Match | Merge
+   ========================================================================= */
+const Casal = {
+  tab: (() => { try { return localStorage.getItem('fpa_casal_tab') || 'match'; } catch { return 'match'; } })(),
+  init() {
+    $('#casal-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ctab]'); if (!b) return;
+      this.tab = b.dataset.ctab;
+      try { localStorage.setItem('fpa_casal_tab', this.tab); } catch { /* ok */ }
+      this.render();
+      FXE().FX.viewIn($('#view-merge'));
+    });
+  },
+  render() {
+    const linked = !!S.couple;
+    $('#casal-tabs').hidden = !linked;
+    $$('#casal-tabs [data-ctab]').forEach((b) => b.classList.toggle('is-active', b.dataset.ctab === this.tab));
+    const head = this.tab === 'match' || !linked
+      ? ['Sessão de hoje', 'Deu <em>match</em>', `Os dois deslizam os mesmos filmes, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem o filme da noite.`]
+      : ['Sessão para dois', 'Movie <em>Merge</em>', 'Cada um escolhe um filme de que gosta. O merge lê enredo, temas, tom, direção e as notas que vocês deram, e acha um terceiro filme que agrade ao casal.'];
+    $('#casal-kicker').textContent = head[0];
+    $('#casal-title').innerHTML = head[1];
+    $('#casal-lede').textContent = head[2];
+    $('#merge-gate').hidden = linked;
+    $('#match-app').hidden = !linked || this.tab !== 'match';
+    $('#merge-app').hidden = !linked || this.tab !== 'merge';
+    if (!linked) { $('#merge-gate').innerHTML = `<div data-invite-slot>${Invites.panel()}</div>`; icons(); return; }
+    Match.render();
+    Merge.render();
+  },
+};
+
+/* =========================================================================
+   MATCH — os dois deslizam o mesmo baralho; o que os dois curtirem vira match
+   ========================================================================= */
+const Match = {
+  genre: 'all',
+  sessionId: null,
+  seen: new Set(),
+  primed: false,
+  renderedPos: -1,
+  chosenSeen: null,
+  busy: false,
+
+  m() { return S.couple && S.couple.match; },
+  matches(M) {
+    const a = new Set((M.likes || {})[S.user.uid] || []), b = new Set((M.likes || {})[S.partnerId] || []);
+    return M.deck.filter((x) => a.has(x.id) && b.has(x.id));
+  },
+
+  render() {
+    const el = $('#match-app');
+    if (!S.couple) return;
+    $('#view-merge').classList.remove('is-swiping');
+    const M = this.m();
+    if (!M) { this.sessionId = null; this.renderedPos = -1; el.innerHTML = this.startHTML(); icons(); return; }
+    M.deck.forEach(reg);
+    if (M.id !== this.sessionId) {
+      this.sessionId = M.id; this.primed = false; this.renderedPos = -1;
+      this.seen = new Set(this.matches(M).map((x) => x.id));
+      this.chosenSeen = M.chosen || null;
+    }
+    // match novo? (vale para quem curtiu por último, em qualquer um dos celulares)
+    const ms = this.matches(M);
+    const fresh = ms.filter((x) => !this.seen.has(x.id));
+    fresh.forEach((x) => this.seen.add(x.id));
+    if (this.primed && fresh.length && !M.chosen) this.celebrate(fresh[fresh.length - 1], ms.length);
+    if (M.chosen && M.chosen !== this.chosenSeen && this.primed) this.burst(60);
+    this.chosenSeen = M.chosen || null;
+    this.primed = true;
+
+    const me = S.user.uid, len = M.deck.length;
+    const pos = (M.pos || {})[me] || 0;
+    if (M.chosen) { el.innerHTML = this.chosenHTML(M); this.renderedPos = -1; icons(); syncActionStates(); return; }
+    if (pos >= len) { el.innerHTML = this.doneHTML(M, ms); this.renderedPos = -1; icons(); return; }
+    $('#view-merge').classList.add('is-swiping');
+    if (this.renderedPos !== pos || !$('.mt-stack', el)) {
+      el.innerHTML = this.deckHTML(M, pos, ms);
+      this.renderedPos = pos;
+      icons();
+      this.bindDeck(M, pos);
+    } else {
+      $('#mt-progress').innerHTML = this.progressHTML(M, pos, ms);
+    }
+  },
+
+  progressHTML(M, pos, ms) {
+    const len = M.deck.length, pp = Math.min(len, (M.pos || {})[S.partnerId] || 0);
+    const pn = partnerName().split(/\s+/)[0];
+    return `<span>Filme <b>${pos + 1}</b> de ${len}</span>
+      <span class="mt-partner">${esc(pn)} ${pp >= len ? 'terminou' : `está no ${pp + 1}`}</span>
+      <button class="mt-count ${ms.length ? 'has' : ''}" data-mt="list" type="button"><i data-lucide="heart"></i>${ms.length} match${ms.length === 1 ? '' : 'es'}</button>`;
+  },
+
+  startHTML() {
+    return `<div class="mt-start">
+      <p class="muted">Escolham um gênero (ou todos) e comecem. Os dois veem os mesmos 24 filmes: deslize para a direita ou toque no coração para curtir, para a esquerda para passar.</p>
+      <div class="chips mt-genres">${TMDB.FILTERS.map(([k, l]) => `<button class="chip-btn ${String(k) === String(this.genre) ? 'is-active' : ''}" data-mt-genre="${k}" type="button">${esc(l)}</button>`).join('')}</div>
+      <button class="btn btn--primary btn--xl" data-mt="start" type="button" data-own-pop><i data-lucide="heart"></i><span>Começar sessão</span></button>
+      <p class="muted small">Assim que um começar, a sessão aparece no celular de ${esc(partnerName())} também.</p>
+    </div>`;
+  },
+
+  cardHTML(m, top) {
+    const src = TMDB.img(m.poster, 'w500');
+    return `<article class="mt-card ${top ? 'is-top' : 'is-next'}" data-id="${esc(m.id)}">
+      ${src ? `<img class="mt-card__img" src="${src}" alt="" draggable="false">` : ''}
+      <div class="mt-card__shade"></div>
+      <span class="mt-stamp mt-stamp--yes">Quero</span>
+      <span class="mt-stamp mt-stamp--no">Passo</span>
+      <div class="mt-card__info">
+        <h3>${esc(m.title)}</h3>
+        <p class="mt-card__meta">${esc([m.year, (m.genres || []).slice(0, 2).join(' / '), m.vote ? 'nota ' + fmtVote(m.vote) : null].filter(Boolean).join(' · '))}</p>
+        ${m.overview ? `<p class="mt-card__ov">${esc(m.overview)}</p>` : ''}
+      </div>
+    </article>`;
+  },
+
+  deckHTML(M, pos, ms) {
+    const cur = M.deck[pos], next = M.deck[pos + 1];
+    return `<div class="mt-progress" id="mt-progress">${this.progressHTML(M, pos, ms)}</div>
+      <div class="mt-stack">${next ? this.cardHTML(next, false) : ''}${this.cardHTML(cur, true)}</div>
+      <div class="mt-actions" data-id="${esc(cur.id)}">
+        <button class="mt-btn mt-btn--no" data-mt="no" type="button" aria-label="Passar"><i data-lucide="x"></i></button>
+        <button class="mt-btn mt-btn--info" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
+        <button class="mt-btn mt-btn--yes" data-mt="yes" type="button" aria-label="Quero ver"><i data-lucide="heart"></i></button>
+      </div>
+      <button class="btn btn--link mt-end" data-mt="end" type="button">Encerrar sessão</button>`;
+  },
+
+  listHTML(ms, chooseable) {
+    return ms.map((m) => `<div class="litem" data-id="${esc(m.id)}">
+      ${posterHTML(m, 'poster--litem', 'w154')}
+      <div class="litem__info"><b>${esc(m.title)}</b><small>${esc([m.year, (m.genres || []).slice(0, 2).join(' / ')].filter(Boolean).join(' · '))}</small></div>
+      <div class="litem__actions">
+        <button class="btn btn--icon" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
+        ${chooseable ? `<button class="btn btn--primary btn--sm" data-mt="choose" type="button" data-own-pop>Escolher</button>` : ''}
+      </div>
+    </div>`).join('');
+  },
+
+  doneHTML(M, ms) {
+    const len = M.deck.length, pp = (M.pos || {})[S.partnerId] || 0;
+    const waiting = pp < len;
+    return `<div class="mt-done">
+      <p class="kicker">Você terminou o baralho</p>
+      <h2 class="mt-done__title">${ms.length ? `${ms.length} match${ms.length === 1 ? '' : 'es'}` : 'Nenhum match ainda'}</h2>
+      <p class="muted">${waiting ? `${esc(partnerName())} ainda está no filme ${pp + 1} de ${len} — novos matches aparecem aqui sozinhos.` : ms.length ? 'Escolham o filme da noite:' : 'Os dois terminaram sem curtir o mesmo filme. Que tal outra sessão com outro gênero?'}</p>
+      <div class="litems">${this.listHTML(ms, true)}</div>
+      <div class="mt-done__actions">
+        <button class="btn" data-mt="new" type="button"><i data-lucide="rotate-ccw"></i><span>Nova sessão</span></button>
+      </div>
+    </div>`;
+  },
+
+  chosenHTML(M) {
+    const m = M.deck.find((x) => x.id === M.chosen) || registry.get(M.chosen);
+    if (!m) return '';
+    return `<div class="mt-chosen" data-id="${esc(m.id)}">
+      <p class="kicker">Filme da noite</p>
+      ${posterHTML(m, 'mt-chosen__poster', 'w500')}
+      <h2 class="mt-done__title">${esc(m.title)}</h2>
+      <p class="muted">${esc([m.year, (m.genres || []).slice(0, 3).join(' / ')].filter(Boolean).join(' · '))} — já está na lista do casal.</p>
+      <div class="mt-done__actions">
+        <button class="btn btn--primary" data-action="details" type="button"><i data-lucide="tv"></i><span>Onde assistir</span></button>
+        <button class="btn" data-mt="new" type="button"><i data-lucide="rotate-ccw"></i><span>Nova sessão</span></button>
+      </div>
+    </div>`;
+  },
+
+  bindDeck(M, pos) {
+    const card = $('#match-app .mt-card.is-top');
+    if (!card) return;
+    const yes = $('.mt-stamp--yes', card), no = $('.mt-stamp--no', card);
+    let sx = 0, sy = 0, dx = 0, dy = 0, t0 = 0, drag = false;
+    card.addEventListener('pointerdown', (e) => {
+      drag = true; sx = e.clientX; sy = e.clientY; dx = dy = 0; t0 = performance.now();
+      card.setPointerCapture(e.pointerId);
+      card.style.transition = 'none';
+    });
+    card.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      dx = e.clientX - sx; dy = e.clientY - sy;
+      card.style.transform = `translate(${dx}px, ${dy * 0.25}px) rotate(${dx / 16}deg)`;
+      yes.style.opacity = Math.max(0, Math.min(1, dx / 100));
+      no.style.opacity = Math.max(0, Math.min(1, -dx / 100));
+    });
+    const end = () => {
+      if (!drag) return;
+      drag = false;
+      const v = dx / Math.max(1, performance.now() - t0);
+      if (dx > 110 || v > 0.65) this.decide(true);
+      else if (dx < -110 || v < -0.65) this.decide(false);
+      else {
+        card.style.transition = 'transform .45s cubic-bezier(.2,.9,.3,1.3)';
+        card.style.transform = ''; yes.style.opacity = 0; no.style.opacity = 0;
+      }
+    };
+    card.addEventListener('pointerup', end);
+    card.addEventListener('pointercancel', end);
+  },
+
+  async decide(like) {
+    const M = this.m(); if (!M || this.busy) return;
+    const pos = (M.pos || {})[S.user.uid] || 0;
+    const movie = M.deck[pos]; if (!movie) return;
+    const card = $('#match-app .mt-card.is-top');
+    this.busy = true;
+    if (card) {
+      const r = card.getBoundingClientRect();
+      if (like) { const P = FXE().popcorn; if (P) P.burst(r.left + r.width / 2, r.top + r.height / 2, { count: 18, inherit: false }); }
+      $(like ? '.mt-stamp--yes' : '.mt-stamp--no', card).style.opacity = 1;
+      card.style.transition = 'transform .35s ease-in, opacity .35s ease-in';
+      card.style.transform = `translate(${(like ? 1 : -1) * Math.round(window.innerWidth * 1.1)}px, -40px) rotate(${like ? 24 : -24}deg)`;
+      card.style.opacity = '0';
+      await new Promise((r2) => setTimeout(r2, 260));
+    }
+    try { await Cloud.swipe(pos, movie.id, like); } catch { toast('Não consegui salvar. Confira a conexão.'); this.renderedPos = -1; this.render(); }
+    this.busy = false;
+  },
+
+  burst(n) {
+    const P = FXE().popcorn; if (!P) return;
+    P.burst(innerWidth * 0.3, innerHeight * 0.55, { count: n, power: 1.3, spread: 1.6, inherit: false });
+    setTimeout(() => P.burst(innerWidth * 0.7, innerHeight * 0.5, { count: n, power: 1.3, spread: 1.6, inherit: false }), 180);
+  },
+
+  celebrate(m, total) {
+    const ov = $('#match-overlay');
+    ov.innerHTML = `<div class="mo__inner" data-id="${esc(m.id)}">
+      <p class="mo__kicker">${esc(myName().split(/\s+/)[0])} + ${esc(partnerName().split(/\s+/)[0])}</p>
+      <h2 class="mo__title">Deu match!</h2>
+      ${posterHTML(m, 'mo__poster', 'w500')}
+      <p class="mo__name">${esc(m.title)}</p>
+      <div class="mo__actions">
+        <button class="btn btn--primary" data-mo="close" type="button">Continuar deslizando</button>
+        <button class="btn" data-mo="list" type="button">Ver ${total} match${total === 1 ? '' : 'es'}</button>
+      </div>
+    </div>`;
+    ov.hidden = false;
+    if (window.gsap && !FXE().FX.reduced) {
+      gsap.fromTo('.mo__title', { scale: 0.4, rotate: -8, opacity: 0 }, { scale: 1, rotate: 0, opacity: 1, duration: 0.7, ease: 'back.out(2)' });
+      gsap.fromTo('.mo__poster', { y: 60, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, delay: 0.15, ease: 'power3.out' });
+    }
+    this.burst(70);
+    if (navigator.vibrate) navigator.vibrate([60, 40, 120]);
+  },
+
+  showList() {
+    const M = this.m(); if (!M) return;
+    const ms = this.matches(M);
+    Sheet.open(`<div class="account">
+      <p class="kicker">Matches desta sessão</p>
+      <h2 class="account__name">${ms.length ? `${ms.length} filme${ms.length === 1 ? '' : 's'} que os dois curtiram` : 'Nenhum match ainda'}</h2>
+      <div class="litems">${this.listHTML(ms, true)}</div>
+    </div>`);
+  },
+
+  async handle(e) {
+    const g = e.target.closest('[data-mt-genre]');
+    if (g) { this.genre = g.dataset.mtGenre; $$('[data-mt-genre]').forEach((x) => x.classList.toggle('is-active', x === g)); return true; }
+    const mo = e.target.closest('[data-mo]');
+    if (mo) { $('#match-overlay').hidden = true; if (mo.dataset.mo === 'list') this.showList(); return true; }
+    const b = e.target.closest('[data-mt]');
+    if (!b) return false;
+    const act = b.dataset.mt;
+    try {
+      if (act === 'yes' || act === 'no') this.decide(act === 'yes');
+      else if (act === 'list') this.showList();
+      else if (act === 'start') await this.start(b);
+      else if (act === 'end') { if (confirm('Encerrar esta sessão para os dois?')) await Cloud.endMatch(); }
+      else if (act === 'new') { await Cloud.endMatch(); }
+      else if (act === 'choose') {
+        const id = b.closest('[data-id]').dataset.id;
+        const m = (this.m() && this.m().deck.find((x) => x.id === id)) || registry.get(id);
+        Sheet.close();
+        await Cloud.chooseMatch(m);
+        toast(`<b>${esc(m.title)}</b> é o filme da noite`);
+      }
+    } catch (err) { console.error(err); toast('Não deu certo. Confira a conexão.'); }
+    return true;
+  },
+
+  async start(btn) {
+    btn.disabled = true; $('span', btn).textContent = 'Embaralhando…';
+    const seen = new Set([...S.my.watched.keys(), ...S.their.watched.keys()]);
+    const feed = new TMDB.RandomFeed(this.genre, seen);
+    let list = [];
+    for (let i = 0; i < 3 && list.length < 24; i++) list = list.concat(await feed.next(16));
+    const deck = list.slice(0, 24).map((m) => ({ ...TMDB.snapshot(m), overview: (m.overview || '').slice(0, 240) }));
+    if (deck.length < 5) { toast('Poucos filmes nesse gênero. Tente outro.'); btn.disabled = false; $('span', btn).textContent = 'Começar sessão'; return; }
+    await Cloud.startMatch(deck, this.genre);
+    const P = FXE().popcorn; if (P) P.burstFromElement(btn, { count: 30 });
+  },
+};
+
 const Merge = {
   running: false,
   shownAt: 0,
@@ -529,10 +951,7 @@ const Merge = {
   tried: new Set(),
 
   render() {
-    const linked = !!S.couple;
-    $('#merge-gate').hidden = linked;
-    $('#merge-app').hidden = !linked;
-    if (!linked) { $('#merge-gate').innerHTML = `<div data-invite-slot>${Invites.panel()}</div>`; icons(); return; }
+    if (!S.couple) return;
     const me = S.user.uid, pid = S.partnerId;
     const slots = [[1, me, myName()], [2, pid, partnerName()]];
     slots.forEach(([n, uid, name]) => {
@@ -618,9 +1037,18 @@ const Merge = {
     if (S.couple.lastMerge && again) this.tried.add(S.couple.lastMerge.movie.id);
     const exclude = new Set([...this.tried, ...[...S.my.watched.keys()].filter((id) => S.their.watched.has(id))]);
     $('#merge-result').innerHTML = '';
+    // as notas que cada um deu calibram o gosto para a IA
+    const tasteOf = (map) => {
+      const arr = [...map.values()].filter((x) => x.movie && x.rating);
+      return {
+        loved: arr.filter((x) => x.rating >= 4).sort((x, y) => y.rating - x.rating).map((x) => x.movie.title),
+        disliked: arr.filter((x) => x.rating <= 2).map((x) => x.movie.title),
+      };
+    };
+    const taste = { a: tasteOf(S.my.watched), b: tasteOf(S.their.watched) };
     try {
       const [res] = await Promise.all([
-        runMerge(a, b, { a: myName(), b: partnerName() }, exclude),
+        runMerge(a, b, { a: myName(), b: partnerName() }, exclude, taste),
         FXE().FX.mergeFusion($('.merge-slot[data-slot="1"] .poster'), $('.merge-slot[data-slot="2"] .poster'), $('#merge-result')),
       ]);
       const payload = {
@@ -721,6 +1149,12 @@ const MyList = {
         else if (S.my.watched.has(mv.id)) note = ' · você já viu';
       }
       if (this.tab === 'watchlist' && S.their.watchlist.has(mv.id)) note = ` · <b class="match">${esc(pn)} também quer ver</b>`;
+      // estrelas, frase e selo "juntos"
+      let extra = '';
+      if (this.tab === 'watched' || this.tab === 'partner') {
+        if (e.together) note += ' · <b class="match">juntos</b>';
+        if (e.rating) extra += `<span class="litem__rate">${starsHTML(e.rating)}${e.review ? ` <q>${esc(e.review)}</q>` : ''}</span>`;
+      }
       const rm = { watched: 'unwatch', watchlist: 'unlist', couple: 'uncouple' }[this.tab];
       // na lista do par: salvar na minha lista e mandar para a lista do casal
       const mine = theirs
@@ -729,9 +1163,10 @@ const MyList = {
         : '';
       return `<div class="litem" data-id="${esc(mv.id)}">
         ${posterHTML(mv, 'poster--litem', 'w154')}
-        <div class="litem__info"><b>${esc(mv.title)}</b><small>${esc([mv.year, fmtRuntime(mv.runtime)].filter(Boolean).join(' · '))}</small><span class="litem__when">${when}${note}</span></div>
+        <div class="litem__info"><b>${esc(mv.title)}</b><small>${esc([mv.year, fmtRuntime(mv.runtime)].filter(Boolean).join(' · '))}</small><span class="litem__when">${when}${note}</span>${extra}</div>
         <div class="litem__actions">
           ${this.tab !== 'watched' && this.tab !== 'partner' ? '<button class="btn btn--icon btn--watch" data-action="watch" type="button" aria-label="Marcar como visto"><i data-lucide="check"></i></button>' : ''}
+          ${this.tab === 'watched' ? `<button class="btn btn--icon ${e.rating ? 'is-rated' : ''}" data-action="rate" type="button" aria-label="Avaliar"><i data-lucide="star"></i></button>` : ''}
           ${mine}
           <button class="btn btn--icon" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
           ${rm ? `<button class="btn btn--icon btn--danger" data-action="${rm}" type="button" aria-label="Remover"><i data-lucide="x"></i></button>` : ''}
@@ -785,8 +1220,32 @@ const Recap = {
     root.addEventListener('click', (e) => {
       if (e.target.closest('[data-recap="close"]')) this.close();
       if (e.target.closest('[data-recap="replay"]')) this.go(0);
+      const sh = e.target.closest('[data-recap="share"]');
+      if (sh) this.share(sh);
       if (e.target.closest('[data-recap="pp"]')) (this.paused ? this.resume() : this.pause());
     });
+  },
+
+  /** gera a imagem 1080×1920 e abre o compartilhamento do celular (ou baixa no computador) */
+  async share(btn) {
+    if (!this.stats) return;
+    this.pause();
+    const label = $('span', btn); const old = label.textContent;
+    label.textContent = 'Gerando imagem…'; btn.disabled = true;
+    try {
+      const blob = await renderShareImage(this.stats, this.opts);
+      const file = new File([blob], 'recap-filmes-para-assistir.png', { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Meu recap de filmes' }).catch(() => {});
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = file.name;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        toast('Imagem baixada');
+      }
+    } catch (err) { console.error(err); toast('Não consegui gerar a imagem'); }
+    label.textContent = old; btn.disabled = false;
   },
 
   entries(who) {
@@ -825,7 +1284,13 @@ const Recap = {
       const l = (await TMDB.discover(params)).filter((m) => !seen.has(m.id) && m.poster);
       rec = l.length ? reg(l[Math.floor(Math.random() * Math.min(6, l.length))]) : null;
     } catch { /* sem recomendação */ }
-    this.slides = buildSlides(s, { who: this.who, name: myName(), partnerName: partnerName(), rec });
+    const mineE = this.entries('me'), theirsE = this.entries('partner');
+    const achievements = this.who === 'partner'
+      ? computeAchievements(theirsE, mineE, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 })
+      : computeAchievements(mineE, theirsE, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
+    this.stats = s;
+    this.opts = { who: this.who, name: myName(), partnerName: partnerName(), rec, achievements };
+    this.slides = buildSlides(s, this.opts);
     const root = $('#stories');
     root.innerHTML = `
       <div class="stories__bars">${this.slides.map(() => '<span class="sbar"><i></i></span>').join('')}</div>
@@ -984,7 +1449,7 @@ const Router = {
     if (name !== 'home') $('#feed-counter').classList.remove('show');
     if (name === 'recap') { Recap.renderControls(); Recap.start(); }
     if (name === 'list') MyList.render();
-    if (name === 'merge') Merge.render();
+    if (name === 'merge') Casal.render();
     if (window.ScrollTrigger) setTimeout(() => ScrollTrigger.refresh(), 60);
     FXE().FX.viewIn($(`.view[data-view="${name}"]`));
   },
@@ -1000,6 +1465,7 @@ function pop(e, el, opts) {
 
 async function onClick(e) {
   if (await Invites.handle(e)) return;
+  if (await Match.handle(e)) return;
   const btn = e.target.closest('[data-action]');
   if (!btn) {
     const big = e.target.closest('.reel__poster, .merge-slot__stage .poster, .w-rec, .poster--details, .poster--result');
@@ -1020,13 +1486,22 @@ async function onClick(e) {
 
   try {
     if (action === 'details') { Details.open(id); return; }
+    if (action === 'rate') { openRating(id); return; }
+    if (action === 'together') {
+      const m = registry.get(id) || (S.my.watched.get(id) || {}).movie;
+      const on = !(S.my.watched.get(id) || {}).together;
+      if (on) pop(e, btn, { count: 34 });
+      await Cloud.setTogether(m, on);
+      toast(on ? `Marcado como visto juntos — entrou nos vistos de ${esc(partnerName().split(/\s+/)[0])}` : 'Não é mais “juntos”');
+      return;
+    }
     if (action === 'trailer') { const m = await full(id); if (m.trailer) window.open(m.trailer, '_blank', 'noopener'); return; }
     if (action === 'watch') {
       if (S.my.watched.has(id)) { await Cloud.unmarkWatched(id); toast(`<b>${esc(base ? base.title : 'Filme')}</b> saiu dos vistos`); return; }
       pop(e, btn, { count: 40, power: 1.15 });
       const m = await full(id); // duração e direção entram no recap
       await Cloud.markWatched(m);
-      toast(`<b>${esc(m.title)}</b> entrou no seu recap${S.couple ? ` — ${esc(partnerName())} vai ver` : ''}`);
+      toast(`<b>${esc(m.title)}</b> entrou no seu recap`, { label: 'Avaliar', run: () => openRating(id) });
       return;
     }
     if (action === 'watchlist') {
@@ -1097,7 +1572,7 @@ function showApp(signedIn) {
 
 function boot() {
   FXE().init && FXE().init();
-  Auth.init(); Home.init(); Merge.init(); MyList.init(); Recap.init();
+  Auth.init(); Home.init(); Casal.init(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   Router.fromHash(); // guarda convite do link antes do login
 
@@ -1123,7 +1598,7 @@ function boot() {
   Cloud.on((what) => {
     if (what === 'auth') {
       showApp(!!S.user);
-      if (!S.user) booted = false;
+      if (!S.user) booted = false; else Ach.arm();
       return;
     }
     if (what === 'profile') {
@@ -1131,13 +1606,23 @@ function boot() {
       mb.innerHTML = avatarInner(S.profile && S.profile.photo, myName());
       mb.classList.toggle('has-photo', !!(S.profile && S.profile.photo));
       refreshAccountPhoto();
-      if (Router.current === 'merge') Merge.render();
+      if (Router.current === 'merge') Casal.render();
       Invites.checkPending();
     }
     if (what === 'couple') {
       if (S.couple && Invites.lastCode) { Invites.lastCode = null; try { localStorage.removeItem('fpa_last_invite'); } catch { /* ok */ } }
       refreshInvitePanels();
-      if (Router.current === 'merge') Merge.render();
+      // o Match reage em qualquer aba (o "Deu match!" aparece mesmo fora da tela do casal)
+      if (Router.current === 'merge') Casal.render();
+      else if (S.couple && S.couple.match) Match.render();
+    }
+    if (what === 'my') TogetherNotice.check();
+    if (what === 'my' || what === 'their' || what === 'couple') Ach.check();
+    // detalhes abertos: atualiza o bloco de avaliação
+    if (Details.current && (what === 'my' || what === 'their')) {
+      const rb = $('#sheet-content .rate-block');
+      const mv = registry.get(Details.current);
+      if (rb && mv) { rb.outerHTML = rateBlockHTML(mv); icons(); }
     }
     syncActionStates();
     if (Router.current === 'list') MyList.render();
