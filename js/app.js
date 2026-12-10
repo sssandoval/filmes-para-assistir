@@ -326,40 +326,96 @@ const Home = {
     $('#search-clear').addEventListener('click', () => { input.value = ''; $('#search-clear').hidden = true; this.search(''); });
     $('#intro-go').addEventListener('click', () => this.toFeed());
     $('#intro-shuffle').addEventListener('click', () => { this.reset(); toast('Novo sorteio de filmes'); });
+    this.scroller = $('#home-scroller');
     const G = FXE().genie;
-    if (G) G.onIndex = (i) => this.onIndex(i);
+    if (G) { G.setScroller(this.scroller); G.onIndex = (i) => this.onIndex(i); }
+    // cada filme = altura exata da área de rolagem (acompanha barra do Safari, rotação etc.)
+    const setH = () => {
+      const h = this.scroller.clientHeight;
+      if (!h) return;
+      this.scroller.style.setProperty('--feed-h', h + 'px');
+      if (G) G.measure();
+    };
+    if ('ResizeObserver' in window) new ResizeObserver(setH).observe(this.scroller);
+    window.addEventListener('resize', setH);
+    setH();
     this.initPaging();
   },
 
-  /* Celular: qualquer deslize (>= 30px) vira a "página" inteira — um filme por gesto,
-     sempre completando a transição, não importa o quanto o dedo andou. */
+  /** posições de encaixe dentro da área de rolagem: abertura + cada filme */
+  snapTops() {
+    const feed = $('#catalog-grid');
+    return [0, ...$$('#catalog-grid .reel').map((r) => feed.offsetTop + r.offsetTop)];
+  },
+
+  /* O encaixe é nativo (um filme por gesto, sempre completo). Só um caso precisa de ajuda:
+     arrastar DEVAGAR e pouco — aí o nativo voltaria para o mesmo filme, então completamos
+     a passagem. Deslizes rápidos ficam 100% com o navegador (é o mais fluido). */
   initPaging() {
-    if (!window.matchMedia('(pointer: coarse)').matches) return;
-    let sy = null, startIdx = 0;
-    const tops = () => [0, ...$$('#catalog-grid .reel').map((r) => Math.round(r.getBoundingClientRect().top + window.scrollY))];
+    const sc = this.scroller;
+    let sy = null, st = 0, startIdx = 0;
     const nearest = (list, y) => list.reduce((b, t, i) => (Math.abs(t - y) < Math.abs(list[b] - y) ? i : b), 0);
-    window.addEventListener('touchstart', (e) => {
+    sc.addEventListener('touchstart', (e) => {
       sy = null;
-      if (Router.current !== 'home' || !this.items.length) return;
-      if (document.body.classList.contains('no-scroll') || e.touches.length > 1) return;
-      if (e.target.closest('input, textarea, .chips, .ac__list, .sheet')) return;
-      sy = e.touches[0].clientY;
-      startIdx = nearest(tops(), window.scrollY);
+      if (!this.items.length || e.touches.length > 1) return;
+      if (e.target.closest('input, textarea')) return; // toque x arrasto é decidido pela distância
+      sy = e.touches[0].clientY; st = performance.now();
+      startIdx = nearest(this.snapTops(), sc.scrollTop);
     }, { passive: true });
-    window.addEventListener('touchend', (e) => {
+    sc.addEventListener('touchend', (e) => {
       if (sy === null) return;
       const dy = sy - e.changedTouches[0].clientY;
+      const v = Math.abs(dy) / Math.max(1, performance.now() - st); // px/ms
       sy = null;
-      if (Math.abs(dy) < 30) return; // toque, não deslize
-      const list = tops();
+      if (Math.abs(dy) < 40) return;                       // foi um toque
+      const list = this.snapTops();
       const target = Math.max(0, Math.min(list.length - 1, startIdx + (dy > 0 ? 1 : -1)));
-      window.scrollTo({ top: list[target], behavior: 'smooth' });
+      if (v > 0.35 || Math.abs(dy) > sc.clientHeight * 0.45) {
+        // "flick" ou passou da metade: o nativo completa. Rede de segurança: se depois que
+        // o nativo terminar ainda estivermos no mesmo filme, completamos a passagem.
+        setTimeout(() => {
+          if (sy === null && nearest(this.snapTops(), sc.scrollTop) === startIdx) sc.scrollTo({ top: list[target], behavior: 'smooth' });
+        }, 520);
+        return;
+      }
+      sc.scrollTo({ top: list[target], behavior: 'smooth' }); // arrasto curto e devagar
     }, { passive: true });
+
+    // ---- computador: um filme por giro da roda / gesto do trackpad
+    let lock = false, acc = 0, lastWheel = 0;
+    const page = (dir) => {
+      const list = this.snapTops();
+      const idx = nearest(list, sc.scrollTop);
+      const target = Math.max(0, Math.min(list.length - 1, idx + dir));
+      if (target !== idx) sc.scrollTo({ top: list[target], behavior: 'smooth' });
+    };
+    sc.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // zoom / rolagem lateral
+      e.preventDefault();
+      const now = performance.now();
+      if (lock) { lastWheel = now; return; } // ignora a inércia do trackpad do mesmo gesto
+      if (now - lastWheel > 250) acc = 0;
+      lastWheel = now;
+      acc += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+      if (Math.abs(acc) < 24) return;
+      page(acc > 0 ? 1 : -1);
+      acc = 0; lock = true;
+      // destrava quando o gesto termina (sem eventos da roda por um instante)
+      const release = () => { if (performance.now() - lastWheel > 160) lock = false; else setTimeout(release, 60); };
+      setTimeout(release, 420);
+    }, { passive: false });
+    window.addEventListener('keydown', (e) => {
+      if (Router.current !== 'home' || e.target.closest('input, textarea') || $('#sheet').classList.contains('open')) return;
+      const dir = { ArrowDown: 1, PageDown: 1, ' ': 1, ArrowUp: -1, PageUp: -1 }[e.key];
+      if (!dir) return;
+      e.preventDefault();
+      page(dir);
+    });
   },
 
   toFeed() {
-    const first = $('#catalog-grid .reel');
-    if (first) window.scrollTo({ top: first.getBoundingClientRect().top + window.scrollY, behavior: 'smooth' });
+    const list = this.snapTops();
+    if (list.length > 1) this.scroller.scrollTo({ top: list[1], behavior: 'smooth' });
   },
 
   onIndex(i) {
@@ -1443,7 +1499,8 @@ const Router = {
     if (location.hash.replace('#', '') !== name) history.replaceState(null, '', '#' + name);
     window.scrollTo({ top: 0, behavior: 'auto' });
     document.body.dataset.view = name;
-    document.documentElement.classList.toggle('snap', name === 'home');
+    // o catálogo rola na própria área; a página em si não rola nessa aba
+    document.documentElement.classList.toggle('home-locked', name === 'home');
     const G = FXE().genie; if (G) G.setActive(name === 'home');
     const F = FXE().field; if (F) F.setActive(name === 'home');
     if (name !== 'home') $('#feed-counter').classList.remove('show');
@@ -1555,7 +1612,7 @@ function showApp(signedIn) {
     Router.current = null;
     $$('.view').forEach((v) => v.classList.toggle('is-active', v.dataset.view === 'auth'));
     document.body.dataset.view = 'auth';
-    document.documentElement.classList.remove('snap');
+    document.documentElement.classList.remove('home-locked');
     const G = FXE().genie; if (G) G.setActive(false);
     if (FXE().field) FXE().field.setActive(false);
     if (FXE().authField) FXE().authField.setActive(true);

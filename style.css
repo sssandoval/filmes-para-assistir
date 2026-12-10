@@ -27,7 +27,6 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-html.snap { scroll-snap-type: y proximity; }
 body {
   margin: 0;
   min-height: 100svh;
@@ -878,14 +877,7 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
   .auth__brand .intro__title { font-size: clamp(4rem, 7.5vw, 8rem); }
 }
 
-/* =========================================================================
-   v5 — rolagem travada no celular: sempre completa a transição
-   ========================================================================= */
-@media (max-width: 899px) {
-  html.snap { scroll-snap-type: y mandatory; }
-  .reel { scroll-snap-stop: always; }   /* um filme por gesto, mesmo num arrasto forte */
-  .intro { scroll-snap-stop: always; }
-}
+/* (v5 — encaixe na página inteira: substituído pela área de rolagem própria, ver v9) */
 
 /* =========================================================================
    v6 — modo app do iPhone (áreas seguras): a capa se ajusta ao espaço livre
@@ -1078,3 +1070,36 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
   #view-merge.is-swiping .page-head .display { font-size: 2.6rem; margin-bottom: 4px; }
 }
 .w-stars .w-off { opacity: .3; }
+
+/* =========================================================================
+   v9 — catálogo com área de rolagem própria (encaixe nativo, fluido)
+   ========================================================================= */
+html.home-locked, html.home-locked body { overflow: hidden; height: 100%; overscroll-behavior: none; }
+.home-scroller {
+  position: fixed; inset: 0; z-index: 1;
+  overflow-y: auto; overflow-x: hidden;
+  scroll-snap-type: y mandatory;          /* sempre termina num filme inteiro */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.home-scroller::-webkit-scrollbar { display: none; }
+.home-scroller .intro { min-height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.home-scroller .reel {
+  /* altura exata da área de rolagem (medida pelo JS): o encaixe sempre alinha */
+  height: var(--feed-h, 100dvh);
+  scroll-snap-align: start; scroll-snap-stop: always;   /* um filme por gesto */
+  contain-intrinsic-size: auto var(--feed-h, 100dvh);
+}
+
+/* fundo desfocado barato: desenha em 1/4 do tamanho e amplia (mesmo visual, ~16x menos pixels no blur) */
+.reel__bg {
+  inset: auto; top: -6%; left: -6%;
+  width: 28%; height: 28%;
+  transform-origin: 0 0;
+  transform: scale(4.3);
+  filter: blur(6px) saturate(.9) brightness(.42);
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-scroller { scroll-snap-type: y mandatory; scroll-behavior: auto; }
+}

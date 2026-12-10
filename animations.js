@@ -579,20 +579,36 @@
       this.velocity = 0;
       this.smoothV = 0;
       this.lastY = -1;
+      this.vY = 0;
+      this.vT = 0;
       this.active = false;
       this.index = -1;
       this.onIndex = null;
+      this.scroller = null; // área de rolagem do catálogo (em vez da página inteira)
       this.enabled = !REDUCED && HAS_GSAP;
       this.tick = this.tick.bind(this);
-      if (!this.enabled) return;
-
-      if (window.ScrollTrigger) {
-        gsap.registerPlugin(ScrollTrigger);
-        ScrollTrigger.create({ start: 0, end: 'max', onUpdate: (s) => { this.velocity = s.getVelocity(); } });
-      }
       let rt;
       window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => this.measure(), 150); });
-      gsap.ticker.add(this.tick);
+      if (this.enabled) gsap.ticker.add(this.tick);
+    }
+
+    /** O catálogo rola dentro de um container próprio (encaixe nativo de um filme por gesto) */
+    setScroller(el) {
+      this.scroller = el;
+      // sem animação (movimento reduzido): ainda precisa avisar qual filme está na tela
+      if (!this.enabled) el.addEventListener('scroll', () => this.updateIndex(), { passive: true });
+    }
+    scrollY() { return this.scroller ? this.scroller.scrollTop : window.scrollY; }
+    viewH() { return this.scroller ? this.scroller.clientHeight : window.innerHeight; }
+
+    updateIndex() {
+      const y = this.scrollY();
+      let best = -1, bestD = Infinity;
+      for (let i = 0; i < this.items.length; i++) {
+        const d = Math.abs(this.tops[i] - y);
+        if (d < bestD && d < this.viewH()) { bestD = d; best = i; }
+      }
+      if (best !== this.index) { this.index = best; if (this.onIndex) this.onIndex(best); }
     }
 
     setItems(els, observeEl) {
@@ -616,9 +632,10 @@
     /** Única leitura de layout — só em render/resize, nunca por frame */
     measure() {
       if (!this.items.length) return;
-      const y = window.scrollY;
-      this.vh = window.innerHeight;
-      this.tops = this.items.map((el) => el.getBoundingClientRect().top + y);
+      const y = this.scrollY();
+      const base = this.scroller ? this.scroller.getBoundingClientRect().top : 0;
+      this.vh = this.viewH();
+      this.tops = this.items.map((el) => el.getBoundingClientRect().top - base + y);
       this.heights = this.items.map((el) => el.offsetHeight || this.vh);
       this.lastY = -1;
     }
@@ -628,13 +645,20 @@
       if (!inner) return;
       inner.style.transform = '';
       inner.style.opacity = '';
+      inner.style.willChange = ''; // sai da GPU quando sai da tela
     }
 
     tick() {
       if (!this.active || !this.items.length) return;
-      const y = window.scrollY;
+      const y = this.scrollY();
+      // velocidade medida direto da rolagem (px/s), suavizada
+      const now = performance.now();
+      if (this.vT) {
+        const dt = Math.max(1, now - this.vT);
+        this.velocity = this.velocity * 0.6 + ((y - this.vY) / dt) * 1000 * 0.4;
+      }
+      this.vY = y; this.vT = now;
       this.smoothV += (this.velocity - this.smoothV) * 0.14;
-      this.velocity *= 0.88;
       if (y === this.lastY && Math.abs(this.smoothV) < 4) return; // nada mudou: zero trabalho
       this.lastY = y;
 
@@ -667,6 +691,9 @@
           op = 1 - 0.65 * e;
         }
         const inner = this.items[i].firstElementChild;
+        // só os (no máximo 2) filmes visíveis viram camada de GPU: o fundo desfocado
+        // é rasterizado uma vez e a animação só move a camada
+        if (!this.applied.has(i)) inner.style.willChange = 'transform, opacity';
         const origin = p > 0 ? 'b' : 't';
         if (inner.dataset.o !== origin) {
           inner.dataset.o = origin;
