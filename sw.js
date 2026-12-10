@@ -1,10 +1,10 @@
 /* Filmes para Assistir — Service Worker
    App shell em cache (abre offline). Código do app: rede primeiro (atualiza
    sozinho a cada deploy). Pôsteres e bibliotecas: cache. APIs: sempre rede. */
-const VERSION = 'filmes-v20';
+const VERSION = 'filmes-v21';
 const SHELL = [
   './', './index.html', './style.css', './animations.js', './config.js',
-  './js/app.js', './js/cloud.js', './js/tmdb.js', './js/merge.js', './js/recap.js', './js/achievements.js',
+  './js/app.js', './js/cloud.js', './js/tmdb.js', './js/merge.js', './js/recap.js', './js/achievements.js', './js/playlist.js',
   './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 

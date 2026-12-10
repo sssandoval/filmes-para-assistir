@@ -4,6 +4,7 @@ import * as Cloud from './cloud.js';
 import { runMerge } from './merge.js';
 import { computeStats, buildSlides, PERIODS, renderShareImage, periodInfo, archive } from './recap.js';
 import { computeAchievements, computeTracks } from './achievements.js';
+import { Playlist } from './playlist.js';
 
 /* =========================================================================
    UTILS
@@ -150,6 +151,7 @@ function syncActionStates() {
     const pb = r.querySelector('.reel__partner');
     if (pb) { const on = tw.has(r.dataset.id); pb.hidden = !on; if (on) pb.textContent = `${partnerName()} já viu`; }
   });
+  addPlayButtons();
   const n = w.size;
   ['#list-badge', '#list-badge-m'].forEach((s) => { const b = $(s); if (b) { b.textContent = n; b.hidden = !n; } });
 }
@@ -628,6 +630,7 @@ const Details = {
         ${mv.director ? `<div><dt>Direção</dt><dd>${esc(mv.director)}</dd></div>` : ''}
         ${mv.cast && mv.cast.length ? `<div><dt>Elenco</dt><dd>${esc(mv.cast.slice(0, 4).join(', '))}</dd></div>` : ''}
       </dl>` : ''}
+      ${playBlockHTML(mv)}
       ${actionButtons({ couple: true, trailer: !!mv.trailer })}
       ${S.couple ? `<button class="btn btn--block btn--cl" data-action="couplelist" type="button"><i data-lucide="heart"></i><span>Lista do casal</span></button>` : ''}
       ${S.couple ? `<button class="btn btn--block" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar noite de filme</span></button>` : ''}
@@ -1888,6 +1891,86 @@ const Recap = {
 /* =========================================================================
    CONTA
    ========================================================================= */
+/* ---------- playlist pessoal: "Assistir agora" ---------- */
+function addPlayButtons(root = document) {
+  if (!Playlist.entries.length) return;
+  let added = false;
+  $$('.actions', root).forEach((box) => {
+    if (box.querySelector('.btn--play')) return;
+    const det = box.closest('.details'); if (det && det.querySelector('.play-block')) return; // nos detalhes já há o botão grande
+    const host = box.closest('[data-id]'); if (!host) return;
+    const mv = registry.get(host.dataset.id);
+    if (!mv || !Playlist.find(mv)) return;
+    box.insertAdjacentHTML('afterbegin', '<button class="btn btn--icon btn--play" data-action="play" type="button" aria-label="Assistir agora" title="Assistir agora"><i data-lucide="play"></i></button>');
+    added = true;
+  });
+  if (added) icons();
+}
+function playBlockHTML(mv) {
+  const entry = Playlist.find(mv);
+  if (!entry) return '';
+  const url = Playlist.urlFor(entry);
+  return `<div class="play-block">
+    <button class="btn btn--primary btn--block btn--watchnow" data-action="play" type="button"><i data-lucide="play"></i><span>Assistir agora</span></button>
+    <a class="btn btn--link" href="${esc(Playlist.vlcUrl(url))}" rel="noopener">Abrir no VLC</a>
+    <span class="play-block__from" title="${esc(entry.t)}">Da sua playlist: ${esc(entry.t)}</span>
+  </div>`;
+}
+function refreshDetailsPlay() {
+  const d = $('#sheet-content .details'); if (!d || d.querySelector('.play-block')) return;
+  const mv = registry.get(d.dataset.id); if (!mv) return;
+  const html = playBlockHTML(mv); if (!html) return;
+  const actions = d.querySelector('.actions');
+  if (actions) { actions.insertAdjacentHTML('beforebegin', html); icons(); }
+}
+function playlistPanelHTML() {
+  const m = Playlist.meta, c = Playlist.creds || {};
+  return `<p class="kicker">Sua playlist</p>
+    <h3 class="invite__title">Assistir <em>direto</em></h3>
+    <p class="muted small">Importe uma playlist <b>.m3u</b> de filmes: quando um filme do site estiver nela, aparece <b>“Assistir agora”</b>. A playlist e as senhas ficam <b>só neste aparelho</b> — não vão para o banco nem para o seu par (cada um importa no seu celular).</p>
+    ${m ? `<p class="pl__status"><b>${m.count.toLocaleString('pt-BR')}</b> filmes · importada ${fmtAgo(m.importedAt)}</p>` : '<p class="pl__status">Nenhuma playlist importada.</p>'}
+    <div class="invite__row">
+      <label class="btn ${m ? '' : 'btn--primary'}"><input type="file" id="pl-file" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" hidden><i data-lucide="upload"></i><span>${m ? 'Trocar arquivo' : 'Importar arquivo .m3u'}</span></label>
+      <button class="btn" id="pl-paste-toggle" type="button"><i data-lucide="clipboard"></i><span>Colar playlist</span></button>
+      ${m ? '<button class="btn btn--link btn--danger" id="pl-clear" type="button">Remover playlist</button>' : ''}
+    </div>
+    <div class="pl__paste" id="pl-paste" hidden>
+      <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
+      <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
+    </div>
+    ${m ? `<details class="pl__creds"><summary>Usuário e senha (opcional)</summary>
+      <p class="muted small">Se os links da playlist usam o formato <code>/movie/usuário/senha/…</code>, dá para atualizar as credenciais aqui sem importar de novo.</p>
+      <div class="pl__credrow">
+        <input id="pl-user" autocomplete="off" placeholder="Usuário" value="${esc(c.user || '')}">
+        <input id="pl-pass" type="password" autocomplete="off" placeholder="Senha" value="${esc(c.pass || '')}">
+        <button class="btn btn--sm" id="pl-creds-save" type="button">Salvar</button>
+      </div>
+    </details>` : ''}
+    <p class="pl__legal">O site não fornece filmes: só lê a playlist que você escolher. Use apenas fontes que você tem direito de acessar.</p>`;
+}
+function bindPlaylistPanel() {
+  const panel = $('#pl-panel'); if (!panel) return;
+  const refresh = () => { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); addPlayButtons(); };
+  const doImport = async (text, source) => {
+    try {
+      const n = await Playlist.importText(text, source);
+      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes`);
+      refresh();
+    } catch (err) { toast(esc(err.message || 'Não consegui ler a playlist')); }
+  };
+  const f = $('#pl-file');
+  if (f) f.onchange = async () => { const file = f.files && f.files[0]; f.value = ''; if (file) doImport(await file.text(), file.name); };
+  const tg = $('#pl-paste-toggle'); if (tg) tg.onclick = () => { $('#pl-paste').hidden = !$('#pl-paste').hidden; };
+  const ps = $('#pl-paste-save'); if (ps) ps.onclick = () => doImport($('#pl-text').value, 'texto colado');
+  const cl = $('#pl-clear');
+  if (cl) cl.onclick = async () => {
+    if (!(await confirmBox({ title: 'Remover a playlist?', text: 'Ela e as credenciais salvas saem deste aparelho. Os botões “Assistir agora” somem até você importar de novo.', ok: 'Remover', danger: true }))) return;
+    await Playlist.clear(); $$('.btn--play, .play-block').forEach((el) => el.remove()); toast('Playlist removida'); refresh();
+  };
+  const cs = $('#pl-creds-save');
+  if (cs) cs.onclick = async () => { await Playlist.setCreds($('#pl-user').value, $('#pl-pass').value); toast('Credenciais salvas neste aparelho'); };
+}
+
 function photoBlockHTML() {
   const photo = S.profile && S.profile.photo;
   return `<button class="account__avatar ${photo ? 'has-photo' : ''}" id="acc-photo-btn" type="button" aria-label="${photo ? 'Trocar foto' : 'Adicionar foto'}">
@@ -1930,6 +2013,7 @@ function openAccount() {
       <button class="btn btn--sm" type="submit">Salvar nome</button>
     </form>
     <div data-invite-slot>${Invites.panel()}</div>
+    <div class="pl" id="pl-panel">${playlistPanelHTML()}</div>
     <div class="account__foot">
       <button class="btn install-btn" type="button" data-own-pop ${window.__deferredPrompt ? '' : 'hidden'}>Instalar app</button>
       <button class="btn btn--link" id="logout-btn" type="button">Sair da conta</button>
@@ -1941,6 +2025,7 @@ function openAccount() {
     try { await Cloud.rename(e.target.name.value); toast('Nome atualizado'); } catch { toast('Não consegui salvar'); }
   });
   $('#logout-btn').addEventListener('click', async () => { Sheet.close(); await Cloud.logout(); });
+  bindPlaylistPanel();
   bindPhotoBlock();
   $('#acc-photo-input').addEventListener('change', async (e) => {
     const f = e.target.files && e.target.files[0];
@@ -2027,6 +2112,14 @@ async function onClick(e) {
 
   try {
     if (action === 'details') { Details.open(id); return; }
+    if (action === 'play') {
+      const m = registry.get(id) || await full(id);
+      const url = Playlist.urlFor(Playlist.find(m));
+      if (!url) { toast('Esse filme não está na sua playlist'); return; }
+      pop(e, btn, { count: 30 });
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
     if (action === 'rate') { openRating(id); return; }
     if (action === 'together') {
       const m = registry.get(id) || (S.my.watched.get(id) || {}).movie;
@@ -2116,6 +2209,8 @@ function boot() {
   FXE().init && FXE().init();
   Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
+  // playlist pessoal (fica só neste aparelho)
+  Playlist.load().then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
   Router.fromHash(); // guarda convite do link antes do login
 
   document.addEventListener('click', onClick);
