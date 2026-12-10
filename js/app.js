@@ -2,7 +2,7 @@
 import * as TMDB from './tmdb.js';
 import * as Cloud from './cloud.js';
 import { runMerge } from './merge.js';
-import { computeStats, buildSlides, PERIODS, renderShareImage } from './recap.js';
+import { computeStats, buildSlides, PERIODS, renderShareImage, periodInfo, archive } from './recap.js';
 import { computeAchievements, computeTracks } from './achievements.js';
 
 /* =========================================================================
@@ -523,7 +523,8 @@ const Sheet = {
   close() {
     const sh = $('#sheet');
     if (!sh.classList.contains('open')) return;
-    const done = () => { sh.className = 'sheet'; sh.setAttribute('aria-hidden', 'true'); document.body.classList.remove('no-scroll'); Details.current = null; };
+    // esvazia o conteúdo ao fechar (para o trailer parar de tocar)
+    const done = () => { sh.className = 'sheet'; sh.setAttribute('aria-hidden', 'true'); document.body.classList.remove('no-scroll'); Details.current = null; $('#sheet-content').innerHTML = ''; };
     if (window.gsap && !FXE().FX.reduced) {
       gsap.to('.sheet__panel', { yPercent: 100, duration: 0.3, ease: 'power3.in', onComplete: done });
       gsap.to('.sheet__backdrop', { opacity: 0, duration: 0.25 });
@@ -533,6 +534,21 @@ const Sheet = {
 
 const Details = {
   current: null,
+  /** toca o trailer do YouTube dentro da janela de detalhes */
+  async playTrailer(m) {
+    const key = (/[?&]v=([\w-]{6,})/.exec(m.trailer || '') || [])[1];
+    if (!key) { window.open(m.trailer, '_blank', 'noopener'); return; }
+    if (this.current !== m.id || !$('#sheet-content .details')) { await this.open(m.id); }
+    const host = $('#sheet-content .details');
+    if (!host) return;
+    let box = $('.trailer', host);
+    if (!box) {
+      host.insertAdjacentHTML('afterbegin', `<div class="trailer"><iframe src="https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0&playsinline=1&modestbranding=1" title="Trailer de ${esc(m.title)}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><button class="trailer__close btn btn--sm" type="button" data-trailer-close>Fechar trailer</button></div>`);
+      box = $('.trailer', host);
+      box.querySelector('[data-trailer-close]').onclick = () => box.remove();
+    }
+    $('#sheet .sheet__panel').scrollTo({ top: 0, behavior: 'smooth' });
+  },
   async open(id) {
     this.current = id;
     const base = registry.get(id);
@@ -571,6 +587,7 @@ const Details = {
       </dl>` : ''}
       ${actionButtons({ couple: true, trailer: !!mv.trailer })}
       ${S.couple ? `<button class="btn btn--block btn--cl" data-action="couplelist" type="button"><i data-lucide="heart"></i><span>Lista do casal</span></button>` : ''}
+      ${S.couple ? `<button class="btn btn--block" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar noite de filme</span></button>` : ''}
       ${rateBlockHTML(mv)}
       <h3 class="details__h">Onde assistir no Brasil</h3>
       ${loading ? '' : p && (p.flatrate.length || p.rent.length || p.buy.length)
@@ -731,6 +748,8 @@ const Casal = {
       match: ['Sessão de hoje', 'Deu <em>match</em>', `Os dois deslizam os mesmos filmes, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem o filme da noite.`],
       merge: ['Sessão para dois', 'Movie <em>Merge</em>', 'Cada um escolhe um filme de que gosta. O merge lê enredo, temas, tom, direção e as notas que vocês deram, e acha um terceiro filme que agrade ao casal.'],
       ach: ['Progresso do casal', 'Con<em>quistas</em>', 'Cada conquista tem níveis: completou uma etapa, aparece a próxima — e o progresso continua de onde parou.'],
+      roleta: ['Para quando ninguém decide', 'Ro<em>leta</em>', 'Gira entre os filmes da lista do casal. Parou, é esse. Sem discussão (ou quase).'],
+      diario: ['Memórias do casal', 'Di<em>ário</em>', 'As próximas sessões agendadas e tudo o que vocês já viram juntos, com as notas e frases dos dois.'],
     };
     const head = heads[linked ? this.tab : 'match'] || heads.match;
     $('#casal-kicker').textContent = head[0];
@@ -740,10 +759,348 @@ const Casal = {
     $('#match-app').hidden = !linked || this.tab !== 'match';
     $('#merge-app').hidden = !linked || this.tab !== 'merge';
     $('#ach-app').hidden = !linked || this.tab !== 'ach';
+    $('#roleta-app').hidden = !linked || this.tab !== 'roleta';
+    $('#diario-app').hidden = !linked || this.tab !== 'diario';
     if (!linked) { $('#merge-gate').innerHTML = `<div data-invite-slot>${Invites.panel()}</div>`; icons(); return; }
     Match.render();
     Merge.render();
     if (this.tab === 'ach') AchView.render();
+    if (this.tab === 'roleta') Roleta.render();
+    if (this.tab === 'diario') Diario.render();
+    const act = $('#casal-tabs .is-active'); if (act) act.scrollIntoView({ inline: 'center', block: 'nearest' });
+  },
+};
+
+/* =========================================================================
+   NOITE DE FILME AGENDADA — contagem regressiva na tela inicial + aviso no site
+   ========================================================================= */
+const WEEK = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const Agenda = {
+  list() {
+    return [...S.sessions.entries()].map(([id, s]) => ({ id, ...s })).sort((a, b) => a.at - b.at);
+  },
+  /** próximas (inclui a que começou há menos de 4h — "é agora") */
+  upcoming() { const now = Date.now(); return this.list().filter((s) => s.at > now - 4 * 3600e3); },
+  next() { return this.upcoming()[0] || null; },
+
+  whenText(at) {
+    const d = new Date(at), now = new Date();
+    const day0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const diffD = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - day0) / 86400e3);
+    const hh = `${d.getHours()}h${d.getMinutes() ? pad2(d.getMinutes()) : ''}`;
+    if (diffD === 0) return `hoje, ${hh}`;
+    if (diffD === 1) return `amanhã, ${hh}`;
+    if (diffD > 1 && diffD < 7) return `${WEEK[d.getDay()]}, ${hh}`;
+    return `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}, ${hh}`;
+  },
+  countdown(at) {
+    let ms = at - Date.now();
+    if (ms <= 0) return ms > -4 * 3600e3 ? 'É agora!' : 'Já passou';
+    const d = Math.floor(ms / 86400e3); ms -= d * 86400e3;
+    const h = Math.floor(ms / 3600e3); ms -= h * 3600e3;
+    const m = Math.max(1, Math.ceil(ms / 60e3));
+    return d ? `faltam ${d}d ${h}h` : h ? `faltam ${h}h ${pad2(m)}min` : `faltam ${m}min`;
+  },
+
+  /** sugestões rápidas de horário + escolha livre */
+  openSchedule(movie) {
+    if (!S.couple) { toast('Convide seu par para agendar uma noite de filme.'); return; }
+    reg(movie);
+    const now = new Date();
+    const at = (addDays, h = 21) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + addDays, h, 0); return d.getTime(); };
+    const nextDow = (dow) => { const add = (dow - now.getDay() + 7) % 7 || 7; return at(add); };
+    const opts = [];
+    if (now.getHours() < 20) opts.push(['Hoje, 21h', at(0)]);
+    opts.push(['Amanhã, 21h', at(1)]);
+    if (now.getDay() !== 5) opts.push(['Sexta, 21h', nextDow(5)]);
+    if (now.getDay() !== 6) opts.push(['Sábado, 21h', nextDow(6)]);
+    opts.push(['Domingo, 19h', (() => { const add = (7 - now.getDay()) % 7 || 7; return at(add, 19); })()]);
+    const def = new Date(opts[0][1]);
+    const local = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    Sheet.open(`<div class="sched" data-id="${esc(movie.id)}">
+      <p class="kicker">Noite de filme</p>
+      <div class="sched__movie">${posterHTML(movie, 'poster--thumb', 'w154')}<h2 class="details__title fit-title" style="${titleVars(movie.title)}">${esc(movie.title)}</h2></div>
+      <div class="sched__quick">${opts.map(([l, t]) => `<button class="btn" data-sched-at="${t}" type="button">${l}</button>`).join('')}</div>
+      <label class="field"><span>Ou escolha dia e hora</span><input type="datetime-local" id="sched-custom" value="${local(def)}" min="${local(now)}"></label>
+      <button class="btn btn--primary btn--block" id="sched-save" type="button" data-own-pop>Agendar</button>
+      <p class="muted small">Aparece a contagem regressiva na tela inicial dos dois, e um aviso quando faltar 1 hora (com o site aberto).</p>
+    </div>`);
+    const save = async (t) => {
+      if (!t || t < Date.now() - 60e3) { toast('Escolha um horário no futuro'); return; }
+      try {
+        await Cloud.scheduleSession(movie, t);
+        Sheet.close();
+        toast(`Agendado: <b>${esc(movie.title)}</b> — ${this.whenText(t)}`);
+        const P = FXE().popcorn; if (P) P.burst(innerWidth / 2, innerHeight * 0.6, { count: 50, power: 1.2, spread: 1.6, inherit: false });
+      } catch (err) { toast(esc(err.message || 'Não consegui agendar')); }
+    };
+    $$('[data-sched-at]').forEach((b) => b.addEventListener('click', () => save(+b.dataset.schedAt)));
+    $('#sched-save').addEventListener('click', () => { const v = $('#sched-custom').value; save(v ? new Date(v).getTime() : 0); });
+  },
+
+  /** cartão da próxima sessão no topo da tela inicial */
+  renderHome() {
+    const box = $('#agenda-home');
+    if (!box) return;
+    const s = S.couple ? this.next() : null;
+    if (!s) { box.hidden = true; box.innerHTML = ''; return; }
+    reg(s.movie);
+    const live = s.at <= Date.now();
+    box.hidden = false;
+    box.innerHTML = `<div class="agenda-card ${live ? 'is-live' : ''}" data-id="${esc(s.movie.id)}">
+      ${posterHTML(s.movie, 'poster--thumb', 'w154')}
+      <div class="agenda-card__info">
+        <p class="kicker">${live ? 'Sessão agora' : 'Próxima noite de filme'}</p>
+        <b>${esc(s.movie.title)}</b>
+        <span>${esc(this.whenText(s.at))} · <em data-countdown="${s.at}">${this.countdown(s.at)}</em></span>
+      </div>
+      <div class="agenda-card__actions">
+        ${live ? `<button class="btn btn--sm btn--primary" data-agenda-done="${esc(s.id)}" type="button">Assistimos</button>` : ''}
+        <button class="btn btn--sm" data-action="details" type="button">Onde assistir</button>
+      </div>
+    </div>`;
+  },
+  tick() {
+    $$('[data-countdown]').forEach((el) => { el.textContent = this.countdown(+el.dataset.countdown); });
+    this.remind();
+  },
+  /** aviso dentro do site: 1h antes e na hora */
+  remind() {
+    if (!S.user || !S.couple) return;
+    const now = Date.now();
+    let seen; try { seen = JSON.parse(localStorage.getItem('fpa_agenda_seen') || '{}'); } catch { seen = {}; }
+    for (const s of this.upcoming()) {
+      const ms = s.at - now;
+      const stage = ms <= 0 ? 'now' : ms <= 3600e3 ? 'hour' : null;
+      if (!stage || seen[s.id] === stage || (stage === 'hour' && seen[s.id] === 'now')) continue;
+      seen[s.id] = stage;
+      try { localStorage.setItem('fpa_agenda_seen', JSON.stringify(seen)); } catch { /* ok */ }
+      toast(stage === 'now' ? `É agora: <b>${esc(s.movie.title)}</b>. Pipoca pronta?` : `Falta ${this.countdown(s.at).replace('faltam ', '')} para <b>${esc(s.movie.title)}</b>`,
+        { label: 'Onde assistir', run: () => { reg(s.movie); Details.open(s.movie.id); } });
+      const P = FXE().popcorn; if (P) P.burst(innerWidth / 2, innerHeight * 0.6, { count: 40, inherit: false });
+      break;
+    }
+  },
+  async handle(e) {
+    const done = e.target.closest('[data-agenda-done]');
+    if (done) {
+      const s = S.sessions.get(done.dataset.agendaDone);
+      if (s) {
+        try {
+          const m = await full(s.movie.id);
+          if (!S.my.watched.has(m.id)) await Cloud.markWatched(m, s.at);
+          await Cloud.setTogether(m, true);
+          await Cloud.cancelSession(done.dataset.agendaDone);
+          toast(`<b>${esc(m.title)}</b> entrou no diário de vocês`, { label: 'Avaliar', run: () => openRating(m.id) });
+          pop(e, done, { count: 40 });
+        } catch { toast('Não consegui salvar'); }
+      }
+      return true;
+    }
+    const cancel = e.target.closest('[data-agenda-cancel]');
+    if (cancel) {
+      if (confirm('Cancelar essa noite de filme para os dois?')) { await Cloud.cancelSession(cancel.dataset.agendaCancel).catch(() => {}); toast('Sessão cancelada'); }
+      return true;
+    }
+    return false;
+  },
+};
+
+/* aviso "seu recap de novembro está pronto" (e o Wrapped do ano em dezembro) */
+const RecapNotice = {
+  done: false,
+  check() {
+    if (this.done || !S.user || !S.my.watched.size) return;
+    this.done = true;
+    setTimeout(() => {
+      const now = new Date();
+      const entries = [...S.my.watched.values()].filter((e) => e.movie && e.watchedAt);
+      const arc = archive(entries, now);
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const mk = `m-${lastMonth.getFullYear()}-${lastMonth.getMonth()}`;
+      const yk = `y-${now.getFullYear()}`;
+      const key = `fpa_recap_seen_${S.user.uid}`;
+      let seen; try { seen = new Set(JSON.parse(localStorage.getItem(key) || '[]')); } catch { seen = new Set(); }
+      const cand = [];
+      if (now.getMonth() === 11 && arc.years.some((y) => y.key === yk)) cand.push(yk);       // Wrapped em dezembro
+      if (arc.months.some((m) => m.key === mk)) cand.push(mk);                               // mês que acabou
+      const k = cand.find((c) => !seen.has(c));
+      if (!k) return;
+      seen.add(k); try { localStorage.setItem(key, JSON.stringify([...seen])); } catch { /* ok */ }
+      const info = periodInfo(k);
+      toast(info.type === 'year' ? `Seu <b>Wrapped ${info.year}</b> está pronto` : `Seu recap de <b>${esc(info.short)}</b> está pronto`, {
+        label: 'Ver agora', run: () => { Recap.period = k; Recap.who = 'me'; if (Router.current === 'recap') { Recap.renderControls(); Recap.start(true); } else { location.hash = '#recap'; } },
+      });
+    }, 2500);
+  },
+};
+
+/* =========================================================================
+   ROLETA DA INDECISÃO — gira entre os filmes da lista do casal
+   ========================================================================= */
+const Roleta = {
+  rot: 0,
+  spinning: false,
+  result: null,
+  COLORS: ['#d8452f', '#e0b04a', '#8fb3b0', '#b9a6c9', '#d39a7c', '#9fae7a', '#ede6d6', '#5a554b'],
+  items() {
+    let l = [...S.coupleList.values()].map((e) => e.movie).filter(Boolean);
+    let from = 'lista do casal';
+    if (l.length < 2) {
+      const seen = new Set(l.map((m) => m.id));
+      [...S.my.watchlist.values(), ...S.their.watchlist.values()].forEach((e) => { if (e.movie && !seen.has(e.movie.id)) { seen.add(e.movie.id); l.push(e.movie); } });
+      from = 'lista do casal + “quero ver” dos dois';
+    }
+    l = l.filter((m) => !S.my.watched.has(m.id) || !S.their.watched.has(m.id)).slice(0, 16);
+    l.forEach(reg);
+    return { list: l, from };
+  },
+  render() {
+    const el = $('#roleta-app');
+    const { list, from } = this.items();
+    if (list.length < 2) {
+      el.innerHTML = `<div class="empty"><p>Precisa de pelo menos 2 filmes.</p><p class="muted">Adicione filmes à lista do casal (o coração nos detalhes de um filme) ou ao “quero ver”.</p></div>`;
+      return;
+    }
+    this.list = list;
+    el.innerHTML = `<p class="muted small">${list.length} filmes · ${esc(from)}</p>
+      <div class="roleta">
+        <div class="roleta__pointer" aria-hidden="true"></div>
+        <canvas class="roleta__wheel" id="roleta-wheel" width="720" height="720" aria-label="Roleta com ${list.length} filmes"></canvas>
+        <button class="roleta__hub" id="roleta-spin" type="button" data-own-pop>Girar</button>
+      </div>
+      <div class="roleta__result" id="roleta-result"></div>`;
+    this.draw();
+    $('#roleta-spin').onclick = () => this.spin();
+    $('#roleta-wheel').onclick = () => this.spin();
+    if (this.result && list.some((m) => m.id === this.result.id)) this.showResult(this.result, false);
+  },
+  draw() {
+    const c = $('#roleta-wheel'); if (!c) return;
+    const g = c.getContext('2d'), n = this.list.length, R = 350, cx = 360, cy = 360;
+    g.clearRect(0, 0, 720, 720);
+    g.save(); g.translate(cx, cy); g.rotate(this.rot);
+    const slice = (Math.PI * 2) / n;
+    this.list.forEach((m, i) => {
+      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, R, i * slice, (i + 1) * slice); g.closePath();
+      g.fillStyle = this.COLORS[i % this.COLORS.length]; g.fill();
+      g.strokeStyle = '#0c0b09'; g.lineWidth = 3; g.stroke();
+      g.save(); g.rotate(i * slice + slice / 2);
+      g.fillStyle = ['#ede6d6', '#5a554b'].includes(this.COLORS[i % this.COLORS.length]) ? (this.COLORS[i % this.COLORS.length] === '#5a554b' ? '#ede6d6' : '#141210') : '#141210';
+      g.font = `700 ${n > 10 ? 22 : 26}px "Inter Tight", sans-serif`;
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      let t = m.title; while (g.measureText(t).width > R - 110 && t.length > 4) t = t.slice(0, -2);
+      if (t !== m.title) t = t.trim() + '…';
+      g.fillText(t, R - 24, 0);
+      g.restore();
+    });
+    g.restore();
+    g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.lineWidth = 6; g.strokeStyle = '#ede6d6'; g.stroke();
+  },
+  spin() {
+    if (this.spinning || !this.list) return;
+    this.spinning = true;
+    $('#roleta-result').innerHTML = '';
+    const n = this.list.length, slice = (Math.PI * 2) / n;
+    const pick = Math.floor(Math.random() * n);
+    // o ponteiro fica no topo (-90°): gira até o centro da fatia sorteada parar lá, com voltas extras
+    const target = -Math.PI / 2 - (pick * slice + slice / 2) + (Math.random() - 0.5) * slice * 0.6;
+    const cur = this.rot % (Math.PI * 2);
+    const delta = ((target - cur) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) + Math.PI * 2 * (5 + Math.floor(Math.random() * 3));
+    const obj = { r: this.rot };
+    const done = () => { this.spinning = false; this.rot = obj.r % (Math.PI * 2); this.showResult(this.list[pick], true); };
+    if (window.gsap && !FXE().FX.reduced) {
+      let lastTick = 0;
+      gsap.to(obj, {
+        r: this.rot + delta, duration: 4.6, ease: 'power4.out',
+        onUpdate: () => {
+          this.rot = obj.r; this.draw();
+          const idx = Math.floor(((-(obj.r + Math.PI / 2)) % (Math.PI * 2) + Math.PI * 4) % (Math.PI * 2) / slice);
+          if (idx !== lastTick && navigator.vibrate) { navigator.vibrate(4); lastTick = idx; }
+        },
+        onComplete: done,
+      });
+    } else { obj.r = this.rot + delta; this.rot = obj.r; this.draw(); done(); }
+  },
+  showResult(m, celebrate) {
+    this.result = m;
+    const box = $('#roleta-result'); if (!box) return;
+    box.innerHTML = `<div class="roleta__pick" data-id="${esc(m.id)}">
+      ${posterHTML(m, 'poster--merge', 'w342')}
+      <div>
+        <p class="kicker">A roleta escolheu</p>
+        <h2 class="mt-done__title fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h2>
+        <p class="muted small">${esc([m.year, (m.genres || []).slice(0, 2).join(' / ')].filter(Boolean).join(' · '))}</p>
+        <div class="mt-done__actions">
+          <button class="btn btn--primary" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar</span></button>
+          <button class="btn" data-action="details" type="button"><span>Onde assistir</span></button>
+          <button class="btn btn--link" id="roleta-again" type="button">Girar de novo</button>
+        </div>
+      </div>
+    </div>`;
+    icons();
+    $('#roleta-again').onclick = () => this.spin();
+    if (celebrate) {
+      const r = box.getBoundingClientRect();
+      const P = FXE().popcorn; if (P) P.burst(r.left + r.width / 2, Math.min(innerHeight * 0.7, r.top + 60), { count: 55, power: 1.2, spread: 1.7, inherit: false });
+      if (window.gsap && !FXE().FX.reduced) gsap.fromTo(box, { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out' });
+      setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150);
+    }
+  },
+};
+
+/* =========================================================================
+   DIÁRIO DO CASAL — próximas sessões + linha do tempo do que viram juntos
+   ========================================================================= */
+const Diario = {
+  render() {
+    const el = $('#diario-app');
+    const pn = partnerName().split(/\s+/)[0], mn = myName().split(/\s+/)[0];
+    const up = Agenda.upcoming();
+    const together = [...S.my.watched.values()].filter((e) => e.together && e.movie).sort((a, b) => b.watchedAt - a.watchedAt);
+    const groups = new Map();
+    together.forEach((e) => {
+      const d = new Date(e.watchedAt);
+      const k = d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    });
+    const rate = (who, r, rv) => r ? `<p class="diary__rate"><b>${esc(who)}</b> ${starsHTML(r)}${rv ? ` <q>${esc(rv)}</q>` : ''}</p>` : '';
+    el.innerHTML = `
+      <section class="diary__sec">
+        <p class="kicker">Próximas sessões</p>
+        ${up.length ? `<div class="litems">${up.map((s) => { reg(s.movie); return `<div class="litem" data-id="${esc(s.movie.id)}">
+          ${posterHTML(s.movie, 'poster--litem', 'w154')}
+          <div class="litem__info"><b>${esc(s.movie.title)}</b><small>${esc(Agenda.whenText(s.at))}</small><span class="litem__when"><em data-countdown="${s.at}">${Agenda.countdown(s.at)}</em> · agendado por ${esc(s.createdBy === S.user.uid ? mn : pn)}</span></div>
+          <div class="litem__actions">
+            ${s.at <= Date.now() ? `<button class="btn btn--sm btn--primary" data-agenda-done="${esc(s.id)}" type="button">Assistimos</button>` : ''}
+            <button class="btn btn--icon" data-action="details" type="button" aria-label="Onde assistir"><i data-lucide="tv"></i></button>
+            <button class="btn btn--icon btn--danger" data-agenda-cancel="${esc(s.id)}" type="button" aria-label="Cancelar"><i data-lucide="x"></i></button>
+          </div>
+        </div>`; }).join('')}</div>`
+          : `<p class="muted small">Nada agendado. Use “Agendar” nos detalhes de um filme, no resultado do Match, do Merge ou da Roleta.</p>`}
+      </section>
+      <section class="diary__sec">
+        <p class="kicker">Vistos juntos · ${together.length}</p>
+        ${together.length ? [...groups.entries()].map(([month, items]) => `
+          <h3 class="diary__month">${esc(month.charAt(0).toUpperCase() + month.slice(1))}</h3>
+          <ol class="diary">${items.map((e) => {
+            const m = reg(e.movie), t = S.their.watched.get(m.id) || {};
+            const d = new Date(e.watchedAt);
+            return `<li class="diary__item" data-id="${esc(m.id)}">
+              <div class="diary__date"><b>${pad2(d.getDate())}</b><span>${WEEK[d.getDay()].slice(0, 3)}</span></div>
+              ${posterHTML(m, 'poster--litem', 'w154')}
+              <div class="diary__body">
+                <h4>${esc(m.title)}</h4>
+                <small>${esc([m.year, fmtRuntime(m.runtime)].filter(Boolean).join(' · '))}</small>
+                ${rate(mn, e.rating, e.review)}${rate(pn, t.rating, t.review)}
+                ${!e.rating ? '<button class="btn btn--link" data-action="rate" type="button">Dar nota</button>' : ''}
+              </div>
+            </li>`;
+          }).join('')}</ol>`).join('')
+          : `<div class="empty"><p>O diário ainda está em branco.</p><p class="muted">Marque “Assistimos juntos” num filme visto (na avaliação ou nos detalhes) e ele aparece aqui.</p></div>`}
+      </section>`;
+    icons();
   },
 };
 
@@ -928,7 +1285,8 @@ const Match = {
       <h2 class="mt-done__title fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h2>
       <p class="muted">${esc([m.year, (m.genres || []).slice(0, 3).join(' / ')].filter(Boolean).join(' · '))} — já está na lista do casal.</p>
       <div class="mt-done__actions">
-        <button class="btn btn--primary" data-action="details" type="button"><i data-lucide="tv"></i><span>Onde assistir</span></button>
+        <button class="btn btn--primary" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar</span></button>
+        <button class="btn" data-action="details" type="button"><i data-lucide="tv"></i><span>Onde assistir</span></button>
         <button class="btn" data-mt="new" type="button"><i data-lucide="rotate-ccw"></i><span>Nova sessão</span></button>
       </div>
     </div>`;
@@ -1212,7 +1570,8 @@ const Merge = {
           ${r.alternatives && r.alternatives.length ? `<div class="alts"><p class="kicker">Também funcionariam</p>${r.alternatives.map((m) => `<button class="alt" data-id="${esc(m.id)}" data-action="details" type="button">${posterHTML(reg(m), 'poster--thumb', 'w92')}<span>${esc(m.title)}<small>${esc(m.year || '')}</small></span></button>`).join('')}</div>` : ''}
         </div>
       </div>
-      <button class="btn btn--link" id="merge-again" type="button">Outra sugestão com o mesmo par</button>
+      <div class="merge-result__more"><button class="btn" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar este filme</span></button>
+      <button class="btn btn--link" id="merge-again" type="button">Outra sugestão com o mesmo par</button></div>
     </article>`;
     icons(); syncActionStates();
     FXE().FX.resultIn($('.merge-result', el));
@@ -1379,9 +1738,14 @@ const Recap = {
     const whos = [['me', myName()]];
     if (S.couple) whos.push(['partner', partnerName()], ['couple', 'Casal']);
     if (!whos.some((w) => w[0] === this.who)) this.who = 'me';
+    // arquivo: meses fechados e Wrapped do ano (só os que têm filmes)
+    const arc = archive(this.entries(this.who));
+    const archived = [...arc.years, ...arc.months];
     $('#recap-controls').innerHTML = `
       <div class="seg seg--small">${Object.entries(PERIODS).map(([k, p]) => `<button class="seg__btn ${k === this.period ? 'is-active' : ''}" data-period="${k}" type="button">${p.label}</button>`).join('')}</div>
-      <div class="seg seg--small">${whos.map(([k, l]) => `<button class="seg__btn ${k === this.who ? 'is-active' : ''}" data-who="${k}" type="button">${esc(l)}</button>`).join('')}</div>`;
+      <div class="seg seg--small">${whos.map(([k, l]) => `<button class="seg__btn ${k === this.who ? 'is-active' : ''}" data-who="${k}" type="button">${esc(l)}</button>`).join('')}</div>
+      ${archived.length ? `<p class="kicker recap__arc-k">Recaps prontos</p>
+      <div class="recap__arc">${archived.map((a) => `<button class="chip-btn ${a.key === this.period ? 'is-active' : ''} ${a.type === 'year' ? 'is-year' : ''}" data-period="${a.key}" type="button">${esc(a.type === 'year' ? a.label : a.label.replace(/ \d{4}$/, (y) => ' ’' + y.trim().slice(2)))}<sup>${a.n}</sup></button>`).join('')}</div>` : ''}`;
     const s = computeStats(this.entries(this.who), this.period);
     $('#recap-list').innerHTML = s.movies.length
       ? s.movies.slice(0, 12).map((m) => `<div class="mini" data-id="${esc(m.id)}">${posterHTML(reg(m), 'poster--mini', 'w92')}<div><b>${esc(m.title)}</b><small>${esc([m.year, fmtRuntime(m.runtime)].filter(Boolean).join(' · '))}</small></div></div>`).join('')
@@ -1412,7 +1776,7 @@ const Recap = {
       <div class="stories__bars">${this.slides.map(() => '<span class="sbar"><i></i></span>').join('')}</div>
       <div class="stories__top">
         <span class="stories__brand">Recap</span>
-        <span class="stories__range">${esc(PERIODS[this.period].label)}</span>
+        <span class="stories__range">${esc(periodInfo(this.period).label)}</span>
         <button class="stories__btn" data-recap="pp" type="button" aria-label="Pausar"><i data-lucide="pause"></i></button>
         <button class="stories__btn stories__close" data-recap="close" type="button" aria-label="Fechar"><i data-lucide="x"></i></button>
       </div>
@@ -1583,6 +1947,7 @@ function pop(e, el, opts) {
 async function onClick(e) {
   if (await Invites.handle(e)) return;
   if (await Match.handle(e)) return;
+  if (await Agenda.handle(e)) return;
   const btn = e.target.closest('[data-action]');
   if (!btn) {
     const big = e.target.closest('.reel__poster, .merge-slot__stage .poster, .w-rec, .poster--details, .poster--result');
@@ -1612,7 +1977,8 @@ async function onClick(e) {
       toast(on ? `Marcado como visto juntos — entrou nos vistos de ${esc(partnerName().split(/\s+/)[0])}` : 'Não é mais “juntos”');
       return;
     }
-    if (action === 'trailer') { const m = await full(id); if (m.trailer) window.open(m.trailer, '_blank', 'noopener'); return; }
+    if (action === 'trailer') { const m = await full(id); if (m.trailer) Details.playTrailer(m); else toast('Sem trailer disponível'); return; }
+    if (action === 'schedule') { Agenda.openSchedule(registry.get(id) || await full(id)); return; }
     if (action === 'watch') {
       if (S.my.watched.has(id)) { await Cloud.unmarkWatched(id); toast(`<b>${esc(base ? base.title : 'Filme')}</b> saiu dos vistos`); return; }
       pop(e, btn, { count: 40, power: 1.15 });
@@ -1708,6 +2074,9 @@ function boot() {
   $$('[data-close]').forEach((el) => el.addEventListener('click', () => Sheet.close()));
   $('#me-btn').addEventListener('click', openAccount);
   window.addEventListener('hashchange', () => Router.go(Router.fromHash()));
+  // contagem regressiva da noite de filme e aviso de 1h antes (com o site aberto)
+  setInterval(() => Agenda.tick(), 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) Agenda.tick(); });
   document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.target.closest('.poster')) e.target.remove(); }, true);
 
   try { Invites.lastCode = localStorage.getItem('fpa_last_invite'); } catch { /* ok */ }
@@ -1715,6 +2084,7 @@ function boot() {
   Cloud.on((what) => {
     if (what === 'auth') {
       showApp(!!S.user);
+      RecapNotice.done = false;
       if (!S.user) booted = false; else Ach.arm();
       return;
     }
@@ -1734,6 +2104,11 @@ function boot() {
       else if (S.couple && S.couple.match) Match.render();
     }
     if (what === 'my') TogetherNotice.check();
+    if (what === 'sessions' || what === 'couple') { Agenda.renderHome(); Agenda.remind(); }
+    if (what === 'sessions' && Router.current === 'merge' && Casal.tab === 'diario') Diario.render();
+    if ((what === 'coupleList' || what === 'my' || what === 'their') && Router.current === 'merge' && Casal.tab === 'roleta' && !Roleta.spinning) Roleta.render();
+    if ((what === 'my' || what === 'their') && Router.current === 'merge' && Casal.tab === 'diario') Diario.render();
+    if (what === 'my') RecapNotice.check();
     if (what === 'my' || what === 'their' || what === 'couple') Ach.check();
     if ((what === 'my' || what === 'their' || what === 'couple') && Router.current === 'merge' && Casal.tab === 'ach') AchView.render();
     // detalhes abertos: atualiza o bloco de avaliação

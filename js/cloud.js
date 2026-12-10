@@ -42,11 +42,12 @@ export const state = {
   my: { watched: new Map(), watchlist: new Map() },
   their: { watched: new Map(), watchlist: new Map() },
   coupleList: new Map(),
+  sessions: new Map(), // noites de filme agendadas (do casal)
 };
 export const on = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const emit = (what) => listeners.forEach((fn) => fn(what));
 
-let unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null };
+let unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null, sessions: null };
 let authPending = false;   // emite 'auth' uma vez a cada login/logout
 let signingUpName = null; // evita corrida entre o cadastro e a criação automática do perfil
 let signingUpPhoto = null; // foto escolhida no cadastro (data URL já reduzida)
@@ -59,8 +60,8 @@ const mapFrom = (snap) => {
 };
 
 onAuthStateChanged(auth, async (user) => {
-  off(unsubs.profile); off(unsubs.my); off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList);
-  unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null };
+  off(unsubs.profile); off(unsubs.my); off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList); off(unsubs.sessions);
+  unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null, sessions: null };
   Object.assign(state, { user, profile: null, couple: null, partner: null, partnerId: null });
   state.my = { watched: new Map(), watchlist: new Map() };
   state.their = { watched: new Map(), watchlist: new Map() };
@@ -96,8 +97,9 @@ onAuthStateChanged(auth, async (user) => {
 });
 
 function watchCouple(cid) {
-  off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList);
-  unsubs.couple = null; unsubs.partner = []; unsubs.coupleList = null;
+  off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList); off(unsubs.sessions);
+  unsubs.couple = null; unsubs.partner = []; unsubs.coupleList = null; unsubs.sessions = null;
+  state.sessions = new Map();
   state.couple = null; state.partner = null; state.partnerId = null;
   state.their = { watched: new Map(), watchlist: new Map() };
   state.coupleList = new Map();
@@ -120,6 +122,9 @@ function watchCouple(cid) {
 
   unsubs.coupleList = onSnapshot(collection(db, 'couples', cid, 'watchlist'), (s) => {
     state.coupleList = mapFrom(s); emit('coupleList');
+  }, () => {});
+  unsubs.sessions = onSnapshot(collection(db, 'couples', cid, 'sessions'), (s) => {
+    state.sessions = mapFrom(s); emit('sessions');
   }, () => {});
 }
 
@@ -269,6 +274,15 @@ export async function leaveCouple() {
   batch.delete(doc(db, 'couples', c.id));
   await batch.commit();
 }
+
+/* ---------- noite de filme agendada ---------- */
+export async function scheduleSession(movie, at) {
+  if (!state.couple) throw new Error('Convide seu par para agendar sessões.');
+  await addDoc(collection(db, 'couples', state.couple.id, 'sessions'), {
+    movie: snapshot(movie), at, createdBy: state.user.uid, createdAt: Date.now(),
+  });
+}
+export const cancelSession = (id) => deleteDoc(doc(db, 'couples', state.couple.id, 'sessions', id));
 
 /* ---------- Match (sessão de hoje): os dois deslizam o mesmo baralho ---------- */
 const coupleRef = () => doc(db, 'couples', state.couple.id);

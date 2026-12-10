@@ -101,6 +101,7 @@
       <div class="intro">
         <canvas id="popcorn-field" aria-hidden="true"></canvas>
         <div class="intro__inner">
+          <div class="agenda-home" id="agenda-home" hidden></div>
           <p class="kicker" data-reveal>Catálogo · sorteado para você agora</p>
           <h1 class="intro__title" data-reveal>Filmes<br><em>para assistir</em></h1>
           <p class="intro__lede" data-reveal>Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.</p>
@@ -149,9 +150,11 @@
         <p class="muted" id="casal-lede"></p>
       </div>
 
-      <div class="seg casal-tabs" id="casal-tabs" role="tablist" hidden>
+      <div class="seg seg--scroll casal-tabs" id="casal-tabs" role="tablist" hidden>
         <button class="seg__btn" data-ctab="match" type="button" role="tab">Match</button>
         <button class="seg__btn" data-ctab="merge" type="button" role="tab">Merge</button>
+        <button class="seg__btn" data-ctab="roleta" type="button" role="tab">Roleta</button>
+        <button class="seg__btn" data-ctab="diario" type="button" role="tab">Diário</button>
         <button class="seg__btn" data-ctab="ach" type="button" role="tab">Conquistas</button>
       </div>
 
@@ -160,6 +163,8 @@
       <div id="match-app" class="match-app" hidden></div>
 
       <div id="ach-app" class="ach-app" hidden></div>
+      <div id="roleta-app" class="roleta-app" hidden></div>
+      <div id="diario-app" class="diario-app" hidden></div>
 
       <div id="merge-app" hidden>
         <div class="merge" data-reveal>

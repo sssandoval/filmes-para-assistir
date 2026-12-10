@@ -13,10 +13,50 @@ const BADGES = {
   878: 'Viajante do multiverso', 53: 'Mestre do suspense', 10752: 'Estrategista', 37: 'Cowboy da madrugada',
 };
 
+const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** Períodos de calendário: 'm-2026-10' (mês) e 'y-2026' (ano) */
+export function periodInfo(period) {
+  if (PERIODS[period]) return { key: period, type: 'rolling', label: PERIODS[period].label, ms: PERIODS[period].ms };
+  let m = /^m-(\d{4})-(\d{1,2})$/.exec(period);
+  if (m) {
+    const y = +m[1], mo = +m[2];
+    return { key: period, type: 'month', year: y, month: mo, label: `${cap(MONTHS[mo])} ${y}`, short: MONTHS[mo],
+      from: new Date(y, mo, 1).getTime(), to: new Date(y, mo + 1, 1).getTime() };
+  }
+  m = /^y-(\d{4})$/.exec(period);
+  if (m) {
+    const y = +m[1];
+    return { key: period, type: 'year', year: y, label: `Wrapped ${y}`, short: String(y),
+      from: new Date(y, 0, 1).getTime(), to: new Date(y + 1, 0, 1).getTime() };
+  }
+  return periodInfo('week');
+}
+
+/** Meses fechados e anos com filmes, do mais recente ao mais antigo (para o arquivo) */
+export function archive(entries, now = new Date()) {
+  const curM = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const months = new Map(), years = new Map();
+  entries.forEach((e) => {
+    const d = new Date(e.watchedAt);
+    const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+    if (start < curM) months.set(`m-${d.getFullYear()}-${d.getMonth()}`, (months.get(`m-${d.getFullYear()}-${d.getMonth()}`) || 0) + 1);
+    // o Wrapped do ano fica pronto em dezembro (e para sempre nos anos anteriores)
+    if (d.getFullYear() < now.getFullYear() || now.getMonth() === 11) years.set(`y-${d.getFullYear()}`, (years.get(`y-${d.getFullYear()}`) || 0) + 1);
+  });
+  const sortKey = (k) => periodInfo(k).from;
+  return {
+    months: [...months.entries()].sort((a, b) => sortKey(b[0]) - sortKey(a[0])).map(([key, n]) => ({ key, n, ...periodInfo(key) })),
+    years: [...years.entries()].sort((a, b) => sortKey(b[0]) - sortKey(a[0])).map(([key, n]) => ({ key, n, ...periodInfo(key) })),
+  };
+}
+
 /** entries: [{ movie, watchedAt }] */
 export function computeStats(entries, period = 'week', cmp = null) {
   const now = Date.now();
-  const inP = (e) => now - e.watchedAt <= PERIODS[period].ms;
+  const PI = periodInfo(period);
+  const inP = PI.type === 'rolling' ? (e) => now - e.watchedAt <= PI.ms : (e) => e.watchedAt >= PI.from && e.watchedAt < PI.to;
   const list = entries.filter(inP).sort((a, b) => b.watchedAt - a.watchedAt);
   const movies = list.map((e) => e.movie);
   const total = movies.length;
@@ -70,7 +110,8 @@ export function computeStats(entries, period = 'week', cmp = null) {
 
   return {
     avgStars, topStar, rated: rated.length,
-    period, total, minutes, movies, list,
+    period, periodLabel: PI.label, periodType: PI.type, periodShort: PI.short || PI.label.toLowerCase(), total, minutes, movies, list,
+    byMonth: PI.type === 'year' ? MONTHS.map((_, i) => list.filter((e) => new Date(e.watchedAt).getMonth() === i).length) : null,
     genres, topGenre, genrePct, badge: topGenre ? BADGES[topGenre] || 'Cinéfilo de carteirinha' : null,
     decades, topDecade: decades[0] ? +decades[0][0] : null,
     directors, topDirector: directors[0] && directors[0][0] !== 'null' ? { name: directors[0][0], n: directors[0][1] } : null,
@@ -133,6 +174,12 @@ function pickCuriosities(minutes, n) {
   return ok.slice(0, n);
 }
 
+function subtitle(s, couple) {
+  if (s.periodType === 'month') return couple ? `o ${s.periodShort} de vocês em filmes.` : `seu ${s.periodShort} em filmes.`;
+  if (s.periodType === 'year') return couple ? `o ${s.periodShort} de vocês em filmes.` : `seu ${s.periodShort} em filmes.`;
+  return couple ? 'a temporada de vocês em filmes.' : 'sua temporada em filmes.';
+}
+
 function personality(avg) {
   if (avg == null) return null;
   if (avg >= 7.9) return ['Crítico exigente', 'Você só dá play no que a crítica aplaude.'];
@@ -156,7 +203,7 @@ const poster = (m, cls = '') => m && m.poster ? `<img class="w-poster ${cls}" sr
  * opts: { who, name, partnerName, rec }
  */
 export function buildSlides(s, opts) {
-  const P = PERIODS[s.period].label.toLowerCase();
+  const P = s.periodType === 'rolling' ? s.periodLabel.toLowerCase() : s.periodShort;
   const isCouple = opts.who === 'couple';
   const you = opts.who === 'partner' ? opts.partnerName : isCouple ? 'Vocês' : 'Você';
   const slides = [];
@@ -165,7 +212,7 @@ export function buildSlides(s, opts) {
     theme: 't-red', html: `${shapes('circles')}
       <p class="w-kicker" data-anim>Recap · ${esc(P)}</p>
       <h2 class="w-huge" data-anim>${esc(isCouple ? `${opts.name} & ${opts.partnerName}` : opts.who === 'partner' ? opts.partnerName : opts.name)},</h2>
-      <h2 class="w-huge w-huge--alt" data-anim>${isCouple ? 'a temporada de vocês em filmes.' : 'sua temporada em filmes.'}</h2>
+      <h2 class="w-huge w-huge--alt" data-anim>${subtitle(s, isCouple)}</h2>
       <p class="w-note" data-anim>Toque para começar.</p>`,
   });
 
@@ -346,6 +393,37 @@ export function buildSlides(s, opts) {
     });
   }
 
+  // ---- Wrapped do ano: slides extras
+  if (s.periodType === 'year' && s.total) {
+    const MON = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    const max = Math.max(1, ...s.byMonth);
+    const best = s.byMonth.indexOf(max);
+    slides.push({
+      theme: 't-green', html: `${shapes('grid')}
+        <p class="w-kicker" data-anim>${isCouple ? 'O mês mais cinéfilo de vocês' : 'Seu mês mais cinéfilo'}</p>
+        <h2 class="w-big" data-anim>${['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'][best]}</h2>
+        <div class="w-months" data-anim>${s.byMonth.map((n, i) => `<div class="${i === best ? 'is-top' : ''}"><i style="--h:${Math.round((n / max) * 100)}%"></i><span>${MON[i]}</span></div>`).join('')}</div>
+        <p class="w-note" data-anim>${max} filme${max > 1 ? 's' : ''} só nesse mês.</p>`,
+    });
+    const top = s.list.slice().sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.movie.vote || 0) - (a.movie.vote || 0)).slice(0, 5);
+    slides.push({
+      theme: 't-pink', html: `${shapes('stripes')}
+        <p class="w-kicker" data-anim>Top 5 de ${esc(s.periodShort)}</p>
+        <ol class="w-top" data-anim>${top.map((e, i) => `<li><span>${i + 1}</span>${poster(e.movie)}<div><b>${esc(e.movie.title)}</b><em>${e.rating ? '★'.repeat(e.rating) : e.movie.vote ? 'nota ' + String(e.movie.vote).replace('.', ',') : ''}</em></div></li>`).join('')}</ol>`,
+    });
+    const first = s.list[s.list.length - 1], last = s.list[0];
+    if (first && last && first !== last) {
+      slides.push({
+        theme: 't-cream', html: `${shapes('rings')}
+          <p class="w-kicker" data-anim>Do primeiro ao último</p>
+          <div class="w-duel" data-anim>
+            <div>${poster(first.movie)}<b>${new Date(first.watchedAt).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}</b><span>${esc(first.movie.title)}</span></div>
+            <div>${poster(last.movie)}<b>${new Date(last.watchedAt).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}</b><span>${esc(last.movie.title)}</span></div>
+          </div>`,
+      });
+    }
+  }
+
   if (opts.rec) slides.push(recSlide(opts.rec, s, opts));
 
   const tiles = [
@@ -402,7 +480,7 @@ export async function renderShareImage(s, opts) {
   g.strokeStyle = 'rgba(26,6,3,0.12)'; g.lineWidth = 34;
   g.beginPath(); g.arc(-60, 1100, 260, 0, Math.PI * 2); g.stroke();
 
-  const P = PERIODS[s.period].label.toLowerCase();
+  const P = s.periodType === 'rolling' ? s.periodLabel.toLowerCase() : s.periodShort;
   const who = opts.who === 'couple' ? `${opts.name} & ${opts.partnerName}` : opts.who === 'partner' ? opts.partnerName : opts.name;
   g.fillStyle = FG; g.textBaseline = 'alphabetic';
   g.font = '700 40px "Inter Tight", sans-serif';
@@ -410,7 +488,7 @@ export async function renderShareImage(s, opts) {
   g.font = '900 96px "Inter Tight", sans-serif';
   wrap(g, `${who},`, 80, 290, W - 160, 96);
   g.fillStyle = 'rgba(26,6,3,0.55)';
-  const sub = opts.who === 'couple' ? 'a temporada de vocês em filmes.' : 'sua temporada em filmes.';
+  const sub = subtitle(s, opts.who === 'couple');
   wrap(g, sub, 80, 290 + 100 * lines(g, `${who},`, W - 160), W - 160, 96);
 
   // números
