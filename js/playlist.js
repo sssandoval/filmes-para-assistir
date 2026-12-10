@@ -129,8 +129,42 @@ export const Playlist = {
   async clear() {
     await idbSet('playlist', undefined);
     await idbSet('creds', undefined);
-    this.creds = null;
+    await idbSet('url', undefined);
+    this.creds = null; this.url = null;
     this.set([], null);
+  },
+
+  url: null,
+  async savedUrl() { if (this.url == null) this.url = (await idbGet('url').catch(() => null)) || ''; return this.url; },
+
+  /** precisa do servidor? (link http, ou https que não libera acesso direto) */
+  needsProxy(url) { try { return new URL(url).protocol !== 'https:'; } catch { return true; } },
+
+  /**
+   * Importa por link. https: tenta ler direto do aparelho; se o servidor da playlist
+   * não permitir (ou for http), baixa pela função do site (/api/playlist).
+   */
+  async importUrl(url) {
+    const u = new URL(String(url).trim());
+    let text = null, via = 'aparelho';
+    if (u.protocol === 'https:') {
+      try {
+        const r = await fetch(u.href, { cache: 'no-store' });
+        if (r.ok) { const t = await r.text(); if (/#EXTINF/i.test(t)) text = t; }
+      } catch { /* sem acesso direto (CORS): usa o servidor */ }
+    }
+    if (text == null) {
+      via = 'servidor';
+      const r = await fetch('/api/playlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: u.href }) });
+      if (!r.ok) {
+        let msg = ''; try { msg = (await r.json()).error; } catch { /* ok */ }
+        throw new Error(msg || 'Não consegui baixar a playlist desse link.');
+      }
+      text = await r.text();
+    }
+    const n = await this.importText(text, 'link');
+    await idbSet('url', u.href); this.url = u.href;
+    return { n, via };
   },
 
   async setCreds(user, pass) {

@@ -1934,6 +1934,10 @@ function playlistPanelHTML() {
       <button class="btn" id="pl-paste-toggle" type="button"><i data-lucide="clipboard"></i><span>Colar playlist</span></button>
       ${m ? '<button class="btn btn--link btn--danger" id="pl-clear" type="button">Remover playlist</button>' : ''}
     </div>
+    <div class="pl__link">
+      <input id="pl-url" type="url" inputmode="url" autocomplete="off" placeholder="Link da playlist (http://… ou https://…)" value="${esc(Playlist.url || '')}">
+      <button class="btn btn--sm" id="pl-url-go" type="button"><i data-lucide="link"></i><span>${m && m.source === 'link' ? 'Atualizar' : 'Importar link'}</span></button>
+    </div>
     <div class="pl__paste" id="pl-paste" hidden>
       <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
       <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
@@ -1966,6 +1970,28 @@ function bindPlaylistPanel() {
   if (cl) cl.onclick = async () => {
     if (!(await confirmBox({ title: 'Remover a playlist?', text: 'Ela e as credenciais salvas saem deste aparelho. Os botões “Assistir agora” somem até você importar de novo.', ok: 'Remover', danger: true }))) return;
     await Playlist.clear(); $$('.btn--play, .play-block').forEach((el) => el.remove()); toast('Playlist removida'); refresh();
+  };
+  const go = $('#pl-url-go');
+  if (go) go.onclick = async () => {
+    const url = $('#pl-url').value.trim();
+    if (!/^https?:\/\//i.test(url)) { toast('Cole um link que comece com http:// ou https://'); return; }
+    if (Playlist.needsProxy(url)) {
+      const okGo = await confirmBox({
+        title: 'Baixar pelo servidor do site?',
+        text: 'Links <b>http</b> não podem ser lidos direto pelo navegador, então a playlist será baixada pelo servidor do site (outro endereço de internet, geralmente fora do Brasil). Alguns provedores bloqueiam ou suspendem contas quando isso acontece. Nada fica salvo no servidor. Se preferir não arriscar, use “Importar arquivo”.',
+        ok: 'Baixar mesmo assim', cancel: 'Cancelar',
+      });
+      if (!okGo) return;
+    }
+    go.disabled = true; $('span', go).textContent = 'Baixando…';
+    try {
+      const { n, via } = await Playlist.importUrl(url);
+      toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes${via === 'servidor' ? ' (via servidor)' : ''}`);
+      refresh();
+    } catch (err) {
+      toast(esc(err.message || 'Não consegui baixar a playlist'));
+      go.disabled = false; $('span', go).textContent = 'Importar link';
+    }
   };
   const cs = $('#pl-creds-save');
   if (cs) cs.onclick = async () => { await Playlist.setCreds($('#pl-user').value, $('#pl-pass').value); toast('Credenciais salvas neste aparelho'); };
@@ -2210,7 +2236,7 @@ function boot() {
   Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   // playlist pessoal (fica só neste aparelho)
-  Playlist.load().then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
+  Playlist.load().then(() => Playlist.savedUrl()).then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
   Router.fromHash(); // guarda convite do link antes do login
 
   document.addEventListener('click', onClick);

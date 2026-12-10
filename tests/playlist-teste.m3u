@@ -1,0 +1,11 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="" tvg-name="A Origem (2010)" tvg-logo="" group-title="Filmes | Ficção",A Origem (2010)
+http://example.invalid/movie/USUARIO/SENHA/1001.mp4
+#EXTINF:-1 tvg-name="Interestelar [4K] (2014) Dublado" group-title="Filmes | 4K",Interestelar [4K] (2014) Dublado
+http://example.invalid/movie/USUARIO/SENHA/1002.mkv
+#EXTINF:-1 tvg-name="Canal Ao Vivo HD" group-title="Canais | Abertos",Canal Ao Vivo HD
+http://example.invalid/live/USUARIO/SENHA/55.ts
+#EXTINF:-1 tvg-name="Série Qualquer S01E01" group-title="Séries",Série Qualquer S01E01
+http://example.invalid/series/USUARIO/SENHA/77.mp4
+#EXTINF:-1 tvg-name="Batman: O Cavaleiro das Trevas (2008)" group-title="Filmes | Ação",Batman: O Cavaleiro das Trevas (2008)
+http://example.invalid/movie/USUARIO/SENHA/1003.mp4

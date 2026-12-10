@@ -1447,3 +1447,7 @@ html.home-locked body { overscroll-behavior: none; }
 .pl__credrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .pl__credrow input { flex: 1 1 120px; min-width: 0; height: 38px; padding: 0 10px; background: none; border: 1px solid var(--line-2); border-radius: 4px; color: var(--text); font-size: 15px; outline: 0; }
 .pl__legal { margin: 2px 0 0; font-size: .75rem; color: var(--faint); }
+.pl__link { display: flex; gap: 8px; }
+.pl__link input { flex: 1; min-width: 0; height: 38px; padding: 0 10px; background: none; border: 1px solid var(--line-2); border-radius: 4px; color: var(--text); font-size: 15px; outline: 0; }
+.pl__link input:focus { border-color: var(--text); }
+.cbox__text b { color: var(--text); }
