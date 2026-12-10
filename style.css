@@ -1301,3 +1301,24 @@ html.home-locked, html.home-locked body { overflow: hidden; height: 100%; oversc
 
 /* ---------- extras ---------- */
 .merge-result__more { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 8px; }
+
+/* =========================================================================
+   v15 — Match maior no celular: durante a sessão, o cartão usa quase toda a
+   altura entre o cabeçalho e a barra de baixo (título da página some)
+   ========================================================================= */
+@media (max-width: 899px) {
+  #view-merge.is-swiping { padding-top: calc(var(--top-h) + var(--safe-t) + 4px); padding-bottom: 0; }
+  #view-merge.is-swiping .page-head { display: none; }
+  #view-merge.is-swiping .casal-tabs { margin: 0 0 8px; }
+  #view-merge.is-swiping .match-app { max-width: none; }
+  #view-merge.is-swiping .mt-progress { margin-bottom: 8px; }
+  #view-merge.is-swiping .mt-stack {
+    /* altura livre = tela − cabeçalho − barra de baixo − abas, progresso, botões */
+    width: min(100%, calc((100svh - var(--top-h) - var(--bnav-h) - var(--safe-t) - var(--safe-b) - 214px) * 0.6667));
+  }
+  #view-merge.is-swiping .mt-actions { margin: 10px 0 0; gap: 26px; }
+  #view-merge.is-swiping .mt-btn { width: 60px; height: 60px; }
+  #view-merge.is-swiping .mt-btn--info { width: 44px; height: 44px; }
+  #view-merge.is-swiping .mt-end { height: 30px; margin-top: 2px; font-size: .8rem; }
+  #view-merge.is-swiping .mt-card__info h3 { font-size: clamp(1.5rem, min(calc(100cqi / (var(--lw, 8) * 0.56)), calc(380cqi / var(--tl, 16))), 2.5rem); }
+}
