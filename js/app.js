@@ -1963,6 +1963,64 @@ const PlaylistSync = {
   },
 };
 
+/* ---------- botão de favoritos: lê a playlist no endereço do próprio servidor e manda para cá ----------
+   O servidor da playlist não deixa outros sites lerem (CORS). Um favorito clicado numa página
+   DESSE servidor lê a playlist de lá (mesmo endereço, sem bloqueio) e entrega a esta aba. */
+function bookmarkletCode(url) {
+  const site = location.origin + location.pathname;
+  const code = `(function(){var P=${JSON.stringify(url)},S=${JSON.stringify(site)},o=new URL(P).origin;`
+    + `if(location.origin!==o){alert('Abra '+o+' nesta aba (qualquer página desse endereço) e clique no favorito de novo.');return;}`
+    + `var w=window.open(S+'?receber-playlist','_blank');if(!w){alert('Permita pop-ups neste endereço e clique de novo.');return;}`
+    + `var t=null,r=false,f=false,go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t},new URL(S).origin);}};`
+    + `window.addEventListener('message',function(e){if(e.source===w&&e.data&&e.data.type==='fpa-ready'){r=true;go();}});`
+    + `fetch(P,{cache:'no-store'}).then(function(x){if(!x.ok)throw new Error('o servidor respondeu '+x.status);return x.text();})`
+    + `.then(function(x){t=x;go();}).catch(function(e){alert('Não consegui ler a playlist: '+e.message);});})();`;
+  return 'javascript:' + encodeURIComponent(code);
+}
+function bookmarkletHelpHTML(url) {
+  let host = ''; try { host = new URL(url).origin; } catch { /* ok */ }
+  return `<p><b>Esse servidor não deixa outros sites lerem a playlist.</b> Use o botão de favoritos — ele lê a playlist no endereço do próprio servidor e manda para cá, sem baixar arquivo:</p>
+    <p class="pl__bmrow"><a class="btn btn--primary btn--sm pl__bm" href="${esc(bookmarkletCode(url))}" draggable="true"><i data-lucide="bookmark"></i><span>Enviar playlist</span></a></p>
+    <ol><li><b>Arraste</b> o botão acima para a barra de favoritos (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> mostra a barra).</li>
+      <li>Numa aba nova, abra <b>${esc(host)}</b> (o endereço do servidor da playlist; pode aparecer uma página em branco ou de erro, tudo bem).</li>
+      <li>Clique no favorito <b>Enviar playlist</b>. Uma aba deste site abre e pergunta se pode importar.</li></ol>
+    <p class="muted small">O favorito guarda o link da playlist (com usuário e senha) só no seu navegador. Se a senha mudar, gere o botão de novo.</p>`;
+}
+function bindBookmarklet(root) {
+  icons();
+  $$('.pl__bm', root).forEach((a) => { a.onclick = (e) => { e.preventDefault(); toast('Arraste este botão para a barra de favoritos — ele funciona clicado na página do servidor da playlist.'); }; });
+}
+/** aba aberta pelo favorito: avisa que está pronta e recebe a playlist */
+const PlaylistReceive = {
+  want: new URLSearchParams(location.search).has('receber-playlist'),
+  sent: false, done: false,
+  init() {
+    if (!this.want) return;
+    window.addEventListener('message', async (e) => {
+      const d = e.data;
+      if (this.done || !d || d.type !== 'fpa-playlist' || typeof d.text !== 'string' || e.source !== window.opener) return;
+      this.done = true;
+      let host = e.origin; try { host = new URL(e.origin).host; } catch { /* ok */ }
+      if (!(await confirmBox({ title: 'Importar a playlist?', text: `Recebida de <b>${esc(host)}</b>. Ela substitui a playlist atual e fica salva na sua conta.`, ok: 'Importar' }))) { this.done = false; return; }
+      try {
+        const n = await Playlist.importText(d.text, host);
+        await Playlist.setSynced(0);
+        toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes — sincronizando com a sua conta…`);
+        $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons();
+        await PlaylistSync.push();
+        if (Playlist.syncedAt) toast(`Pronto: <b>${n.toLocaleString('pt-BR')}</b> filmes na sua conta. Já pode fechar a outra aba.`);
+      } catch (err) { toast(esc(err.message || 'Não consegui ler a playlist')); }
+    });
+  },
+  ready() {
+    if (!this.want || this.sent || !S.user || !window.opener) return;
+    this.sent = true;
+    window.opener.postMessage({ type: 'fpa-ready' }, '*');
+    history.replaceState(null, '', location.pathname + location.hash);
+  },
+};
+PlaylistReceive.init();
+
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
 function playlistPanelHTML() {
   const m = Playlist.meta, c = Playlist.creds || {};
@@ -1981,6 +2039,7 @@ function playlistPanelHTML() {
         <label class="btn"><input type="file" id="pl-file" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" hidden><i data-lucide="upload"></i><span>Arquivo .m3u</span></label>
         <button class="btn" id="pl-paste-toggle" type="button"><i data-lucide="clipboard"></i><span>Colar o texto</span></button>
       </div>
+      ${Playlist.url && !isIOS() ? `<div class="pl__help pl__help--soft">${bookmarkletHelpHTML(Playlist.url)}</div>` : ''}
       <div class="pl__paste" id="pl-paste" hidden>
         <textarea id="pl-text" rows="4" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-name=&quot;Nome do filme (2014)&quot; ...&#10;http://..."></textarea>
         <button class="btn btn--sm" id="pl-paste-save" type="button">Importar texto</button>
@@ -2019,6 +2078,7 @@ function bindPlaylistPanel() {
   const doImport = async (text, source) => {
     try { await done(await Playlist.importText(text, source)); } catch (err) { toast(esc(err.message || 'Não consegui ler a playlist')); }
   };
+  bindBookmarklet(panel);
   const go = $('#pl-url-go');
   if (go) go.onclick = async () => {
     const url = $('#pl-url').value.trim();
@@ -2031,12 +2091,9 @@ function bindPlaylistPanel() {
       const help = $('#pl-help');
       help.hidden = false;
       help.innerHTML = isIOS()
-        ? `<p><b>O iPhone não deixa sites lerem links http.</b> Faça a importação uma vez no <b>computador</b> (Chrome), entrando com esta mesma conta — a playlist aparece aqui sozinha.</p>`
-        : `<p><b>O navegador bloqueou o link http.</b> No Chrome do computador, libere uma vez:</p>
-           <ol><li>Clique no ícone à esquerda do endereço do site (<i>Ver informações do site</i>).</li>
-           <li><i>Configurações do site</i> → <i>Conteúdo não seguro</i> → <b>Permitir</b>.</li>
-           <li>Volte aqui, recarregue a página e toque em <b>Importar link</b> de novo.</li></ol>
-           <p class="muted small">Depois disso a playlist fica na sua conta e aparece no iPhone sem precisar repetir.</p>`;
+        ? `<p><b>O iPhone não deixa sites lerem esse link.</b> Faça a importação uma vez no <b>computador</b> (Chrome), entrando com esta mesma conta — a playlist aparece aqui sozinha.</p>`
+        : bookmarkletHelpHTML(url);
+      bindBookmarklet(help);
       help.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   };
@@ -2345,7 +2402,7 @@ function boot() {
     if (what === 'auth') {
       showApp(!!S.user);
       RecapNotice.done = false;
-      if (!S.user) booted = false; else { Ach.arm(); Playlist.load().then(() => Playlist.loadSite()).then(() => PlaylistSync.pull()); }
+      if (!S.user) booted = false; else { Ach.arm(); Playlist.load().then(() => Playlist.loadSite()).then(() => PlaylistSync.pull()); PlaylistReceive.ready(); }
       return;
     }
     if (what === 'profile') {
