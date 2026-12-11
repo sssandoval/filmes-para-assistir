@@ -911,6 +911,16 @@ body.signed-out .topbar { background: linear-gradient(to bottom, rgba(12, 11, 9,
 .me-btn__av + .me-btn__av { margin-left: -10px; }
 .me-btn__av.has-photo { border-color: var(--text); }
 
+/* casal conectado (painel da conta): as duas fotos lado a lado */
+.couple-pair { display: flex; align-items: center; }
+.couple-pair__av {
+  display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
+  border: 1px solid var(--line-2); background: var(--bg-2); box-shadow: 0 0 0 3px var(--bg-2);
+  font-family: var(--mono); font-size: 15px; letter-spacing: .04em; color: var(--text);
+}
+.couple-pair__av + .couple-pair__av { margin-left: -14px; }
+.couple-pair__av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
 /* cadastro */
 .photo-pick { display: flex; align-items: center; gap: 14px; }
 .photo-pick__btn {

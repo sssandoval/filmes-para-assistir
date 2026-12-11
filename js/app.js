@@ -291,6 +291,10 @@ const Invites = {
     if (S.couple) {
       return `<div class="invite invite--linked">
         <p class="kicker">Casal conectado</p>
+        <div class="couple-pair" aria-hidden="true">
+          <span class="couple-pair__av">${avatarInner(S.profile && S.profile.photo, myName())}</span>
+          <span class="couple-pair__av">${avatarInner(S.partner && S.partner.photo, partnerName())}</span>
+        </div>
         <h3 class="invite__title">${esc(myName())} <em>&</em> ${esc(partnerName())}</h3>
         <p class="muted small">Desde ${new Date(S.couple.createdAt).toLocaleDateString('pt-BR')}. Vocês veem os vistos e listas um do outro, em tempo real.</p>
         <button class="btn btn--link btn--danger" data-invite="leave" type="button">Desfazer casal</button>
