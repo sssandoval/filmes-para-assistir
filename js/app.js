@@ -161,6 +161,25 @@ function syncActionStates() {
    ========================================================================= */
 const initials = (name) => String(name || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 
+/** Botão da conta no canto superior direito: só a sua foto, ou a dos dois quando há um casal ativo */
+function renderMeBtn() {
+  const mb = $('#me-btn');
+  const myPhoto = S.profile && S.profile.photo;
+  const linked = !!(S.couple && S.partnerId);
+  mb.classList.toggle('is-couple', linked);
+  if (linked) {
+    const theirPhoto = S.partner && S.partner.photo;
+    mb.innerHTML = `<span class="me-btn__av${myPhoto ? ' has-photo' : ''}">${avatarInner(myPhoto, myName())}</span>`
+      + `<span class="me-btn__av${theirPhoto ? ' has-photo' : ''}">${avatarInner(theirPhoto, partnerName())}</span>`;
+    mb.classList.remove('has-photo');
+    mb.setAttribute('aria-label', `Sua conta — ${myName()} e ${partnerName()}`);
+  } else {
+    mb.innerHTML = avatarInner(myPhoto, myName());
+    mb.classList.toggle('has-photo', !!myPhoto);
+    mb.setAttribute('aria-label', 'Sua conta e convites');
+  }
+}
+
 /** Conteúdo de um avatar redondo: foto, ou as iniciais quando não há foto */
 function avatarInner(photo, name) {
   return photo ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : esc(initials(name));
@@ -2414,14 +2433,13 @@ function boot() {
       return;
     }
     if (what === 'profile') {
-      const mb = $('#me-btn');
-      mb.innerHTML = avatarInner(S.profile && S.profile.photo, myName());
-      mb.classList.toggle('has-photo', !!(S.profile && S.profile.photo));
+      renderMeBtn();
       refreshAccountPhoto();
       if (Router.current === 'merge') Casal.render();
       Invites.checkPending();
     }
     if (what === 'couple') {
+      renderMeBtn();
       if (S.couple && Invites.lastCode) { Invites.lastCode = null; try { localStorage.removeItem('fpa_last_invite'); } catch { /* ok */ } }
       refreshInvitePanels();
       // o Match reage em qualquer aba (o "Deu match!" aparece mesmo fora da tela do casal)
