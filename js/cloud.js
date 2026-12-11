@@ -8,6 +8,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc,
   updateDoc, deleteDoc, collection, onSnapshot, runTransaction, writeBatch, addDoc, arrayUnion, increment,
+  query, orderBy, limit, getDocs,
 } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js';
 import { snapshot, isTV } from './tmdb.js';
 
@@ -236,13 +237,46 @@ export async function unmarkWatched(id) {
 }
 
 /* ---------- séries: onde parou (temporada/episódio) ---------- */
-export async function setProgress(show, season, episode, epName = '') {
+export async function setProgress(show, season, episode, epName = '', runtime = null) {
   const st = store(show.id);
+  // histórico de episódios (para o recap de séries): ignora o mesmo episódio marcado de novo em menos de 6h
+  const lastLog = (state.tv.my.log || []).find((x) => x.show && x.show.id === show.id);
+  const dup = lastLog && lastLog.season === +season && lastLog.episode === +episode && Date.now() - lastLog.at < 6 * 3600e3;
+  if (!dup) {
+    const entry = { show: snapshot(show), season: +season, episode: +episode, epName: String(epName || '').slice(0, 120) || null,
+      runtime: +runtime || show.runtime || null, at: Date.now() };
+    addDoc(collection(db, 'users', state.user.uid, 'tvLog'), entry)
+      .then((r) => { if (state.tv.my.log) { state.tv.my.log.unshift({ id: r.id, ...entry }); emit('tvLog'); } })
+      .catch((e) => { if (e && e.code === 'permission-denied') emit('tvLogRules'); });
+  }
   await setDoc(doc(myCol('progress', show.id), show.id), {
     movie: snapshot(show), season: +season, episode: +episode, epName: String(epName || '').slice(0, 120) || null,
     updatedAt: Date.now(), startedAt: (st.my.progress.get(show.id) || {}).startedAt || Date.now(),
   });
   if (st.my.watchlist.has(show.id)) await deleteDoc(doc(myCol('watchlist', show.id), show.id)).catch(() => {});
+}
+/** histórico de episódios (o seu ou o do par), carregado sob demanda e guardado em state.tv.{my|their}.log */
+const logLoads = {};
+export function loadTvLog(who = 'my') {
+  const uid = who === 'my' ? state.user && state.user.uid : state.partnerId;
+  if (!uid) return Promise.resolve([]);
+  const key = `${who}:${uid}`;
+  if (state.tv[who].log && state.tv[who].logUid === uid) return Promise.resolve(state.tv[who].log);
+  if (!logLoads[key]) {
+    logLoads[key] = getDocs(query(collection(db, 'users', uid, 'tvLog'), orderBy('at', 'desc'), limit(4000)))
+      .then((snap) => {
+        state.tv[who].log = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => x.show && x.at);
+        state.tv[who].logUid = uid;
+        return state.tv[who].log;
+      })
+      .catch((e) => {
+        if (e && e.code === 'permission-denied') emit('tvLogRules');
+        state.tv[who].log = []; state.tv[who].logUid = uid; state.tv[who].logDenied = true;
+        return [];
+      })
+      .finally(() => { delete logLoads[key]; });
+  }
+  return logLoads[key];
 }
 export const clearProgress = (id) => deleteDoc(doc(myCol('progress', id), id));
 

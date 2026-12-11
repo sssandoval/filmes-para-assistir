@@ -56,9 +56,10 @@ service cloud.firestore {
 
       // vistos, "quero ver", séries (vistas, quero ver, assistindo) e a playlist privada
       match /{list}/{movieId} {
-        // o par só lê vistos, "quero ver" e o que você está assistindo; a playlist (links e senhas) é só do dono
-        allow read: if signedIn() && (uid == me() || (isPartner(uid) && list in ['watched', 'watchlist', 'tvWatched', 'tvWatchlist', 'tvProgress']));
-        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist', 'playlist', 'tvWatched', 'tvWatchlist', 'tvProgress'];
+        // o par só lê vistos, "quero ver", o que você está assistindo e o histórico de episódios (recap);
+        // a playlist (links e senhas) é só do dono
+        allow read: if signedIn() && (uid == me() || (isPartner(uid) && list in ['watched', 'watchlist', 'tvWatched', 'tvWatchlist', 'tvProgress', 'tvLog']));
+        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist', 'playlist', 'tvWatched', 'tvWatchlist', 'tvProgress', 'tvLog'];
 
         // "assistimos juntos": o par pode marcar o filme nos SEUS vistos (só isso)
         allow create: if signedIn() && uid != me() && list in ['watched', 'tvWatched'] && isPartner(uid)

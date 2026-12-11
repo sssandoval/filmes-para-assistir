@@ -1,5 +1,5 @@
 // Recap — estatísticas e slides no estilo "Wrapped"
-import { GENRES, img } from './tmdb.js';
+import { GENRES, GENRES_TV, img } from './tmdb.js';
 
 const DAY = 86400000;
 export const PERIODS = { week: { label: '7 dias', ms: 7 * DAY }, month: { label: '30 dias', ms: 30 * DAY }, all: { label: 'Tudo', ms: Infinity } };
@@ -121,6 +121,103 @@ export function computeStats(entries, period = 'week', cmp = null) {
 }
 
 /* -------------------------------------------------------------------------
+   SÉRIES — o recap vem do histórico de episódios (tvLog) + séries terminadas
+   src: { log: [{ show, season, episode, runtime, at }], watched: [{ movie, watchedAt, rating, review, together }] }
+   ------------------------------------------------------------------------- */
+const BADGES_TV = {
+  10759: 'Lenda da adrenalina', 16: 'Coração animado', 35: 'Mestre das risadas', 80: 'Detetive de sofá', 99: 'Curioso profissional',
+  18: 'Alma dramática', 10751: 'Sessão em família', 10762: 'Criança por dentro', 9648: 'Caçador de mistérios', 10764: 'Viciado em reality',
+  10765: 'Viajante do multiverso', 10768: 'Estrategista', 37: 'Cowboy da madrugada',
+};
+const EP_MIN = 45; // duração de episódio quando o TMDB não informa
+export function computeTVStats(src, period = 'week', cmp = null) {
+  const now = Date.now();
+  const PI = periodInfo(period);
+  const inT = PI.type === 'rolling' ? (t) => now - t <= PI.ms : (t) => t >= PI.from && t < PI.to;
+  const logs = (src.log || []).filter((x) => inT(x.at)).sort((a, b) => b.at - a.at);
+  const fin = (src.watched || []).filter((e) => e.movie && e.watchedAt && inT(e.watchedAt)).sort((a, b) => b.watchedAt - a.watchedAt);
+  const epMin = (x) => +x.runtime || (x.show && x.show.runtime) || EP_MIN;
+
+  const shows = new Map();
+  logs.forEach((x) => {
+    const c = shows.get(x.show.id) || { movie: x.show, eps: 0, minutes: 0, last: 0 };
+    c.eps++; c.minutes += epMin(x); c.last = Math.max(c.last, x.at);
+    shows.set(x.show.id, c);
+  });
+  fin.forEach((e) => { if (!shows.has(e.movie.id)) shows.set(e.movie.id, { movie: e.movie, eps: 0, minutes: 0, last: e.watchedAt }); else shows.get(e.movie.id).movie = { ...shows.get(e.movie.id).movie, ...e.movie }; });
+  const ranked = [...shows.values()].sort((a, b) => b.eps - a.eps || b.last - a.last);
+  const movies = ranked.map((c) => c.movie);
+  const total = movies.length, episodes = logs.length;
+  const minutes = Math.round(logs.reduce((sum, x) => sum + epMin(x), 0));
+
+  const count = (arr) => arr.reduce((acc, k) => { if (k != null && k !== '') acc[k] = (acc[k] || 0) + 1; return acc; }, {});
+  const rank = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]);
+  const genres = rank(count(movies.flatMap((m) => m.genreIds || [])));
+  const topGenre = genres[0] ? +genres[0][0] : null;
+  const genrePct = topGenre ? Math.round((genres[0][1] / Math.max(1, total)) * 100) : 0;
+  const decades = rank(count(movies.map((m) => (m.year ? Math.floor(m.year / 10) * 10 : null))));
+  const creators = rank(count(movies.flatMap((m) => String(m.director || '').split(',').map((x) => x.trim()))));
+  const times = logs.length ? logs.map((x) => x.at) : fin.map((e) => e.watchedAt);
+  const days = rank(count(times.map((t) => new Date(t).getDay())));
+  const slot = rank(count(times.map((t) => { const h = new Date(t).getHours(); return h < 6 ? 'madrugada' : h < 12 ? 'manhã' : h < 18 ? 'tarde' : 'noite'; })));
+
+  // maratona: mais episódios da mesma série num dia
+  const binges = new Map();
+  logs.forEach((x) => {
+    const d = new Date(x.at); const k = `${x.show.id}|${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const c = binges.get(k) || { movie: x.show, n: 0, at: x.at, eps: [] };
+    c.n++; c.eps.push(x); binges.set(k, c);
+  });
+  const binge = [...binges.values()].sort((a, b) => b.n - a.n || b.at - a.at)[0] || null;
+
+  const voted = movies.filter((m) => m.vote);
+  const avgVote = voted.length ? voted.reduce((sum, m) => sum + m.vote, 0) / voted.length : null;
+  const best = voted.slice().sort((a, b) => b.vote - a.vote)[0] || null;
+  const rated = fin.filter((e) => e.rating);
+  const avgStars = rated.length ? rated.reduce((sum, e) => sum + e.rating, 0) / rated.length : null;
+  const topStar = rated.slice().sort((a, b) => b.rating - a.rating || b.watchedAt - a.watchedAt)[0] || null;
+
+  let couple = null;
+  if (cmp) {
+    const lm = (cmp.mine.log || []).filter((x) => inT(x.at)), lt = (cmp.theirs.log || []).filter((x) => inT(x.at));
+    const fm = (cmp.mine.watched || []).filter((e) => e.movie && e.watchedAt && inT(e.watchedAt));
+    const ft = (cmp.theirs.watched || []).filter((e) => e.movie && e.watchedAt && inT(e.watchedAt));
+    const act = (l, f) => { const m = new Map(); l.forEach((x) => m.set(x.show.id, x.show)); f.forEach((e) => m.set(e.movie.id, e.movie)); return m; };
+    const am = act(lm, fm), at = act(lt, ft);
+    const theirMap = new Map(ft.map((e) => [e.movie.id, e]));
+    const pairs = fm.filter((e) => e.rating && theirMap.get(e.movie.id) && theirMap.get(e.movie.id).rating)
+      .map((e) => ({ movie: e.movie, a: e.rating, b: theirMap.get(e.movie.id).rating, ra: e.review, rb: theirMap.get(e.movie.id).review }));
+    const together = fm.filter((e) => e.together);
+    couple = {
+      myTotal: lm.length, theirTotal: lt.length, unit: 'episódios',
+      myShows: am.size, theirShows: at.size,
+      common: [...am.keys()].filter((id) => at.has(id)).map((id) => am.get(id)),
+      together: together.map((e) => e.movie),
+      togetherMinutes: together.reduce((sum, e) => sum + ((e.movie.nEpisodes || 10) * (e.movie.runtime || EP_MIN)), 0),
+      pairs,
+      coupleAvg: pairs.length ? pairs.reduce((sum, x) => sum + x.a + x.b, 0) / (pairs.length * 2) : null,
+      bestPair: pairs.slice().sort((x, y) => (y.a + y.b) - (x.a + x.b))[0] || null,
+      disagree: pairs.filter((x) => Math.abs(x.a - x.b) >= 2).sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b))[0] || null,
+      agree: pairs.filter((x) => x.a === x.b).length,
+    };
+  }
+
+  return {
+    kind: 'tv',
+    avgStars, topStar, rated: rated.length,
+    period, periodLabel: PI.label, periodType: PI.type, periodShort: PI.short || PI.label.toLowerCase(),
+    total, episodes, minutes, movies, logs, finished: fin.map((e) => e.movie),
+    topShows: ranked.filter((c) => c.eps).slice(0, 5),
+    byMonth: PI.type === 'year' ? MONTHS.map((_, i) => logs.filter((x) => new Date(x.at).getMonth() === i).length) : null,
+    genres, topGenre, genrePct, badge: topGenre ? BADGES_TV[topGenre] || 'Maratonista de carteirinha' : null,
+    decades, topDecade: decades[0] ? +decades[0][0] : null,
+    topCreator: creators[0] ? { name: creators[0][0], n: creators[0][1] } : null,
+    topDay: days[0] ? +days[0][0] : null, topSlot: slot[0] ? slot[0][0] : null,
+    binge, avgVote, best, couple,
+  };
+}
+
+/* -------------------------------------------------------------------------
    Curiosidades do tempo de tela: [minutos por unidade, singular, plural]
    A cada recap são sorteadas 3, só entre as que dão um número que faça sentido.
    ------------------------------------------------------------------------- */
@@ -175,10 +272,12 @@ function pickCuriosities(minutes, n) {
 }
 
 function subtitle(s, couple) {
-  if (s.periodType === 'month') return couple ? `o ${s.periodShort} de vocês em filmes.` : `seu ${s.periodShort} em filmes.`;
-  if (s.periodType === 'year') return couple ? `o ${s.periodShort} de vocês em filmes.` : `seu ${s.periodShort} em filmes.`;
-  return couple ? 'a temporada de vocês em filmes.' : 'sua temporada em filmes.';
+  const w = s.kind === 'tv' ? 'séries' : 'filmes';
+  if (s.periodType === 'month') return couple ? `o ${s.periodShort} de vocês em ${w}.` : `seu ${s.periodShort} em ${w}.`;
+  if (s.periodType === 'year') return couple ? `o ${s.periodShort} de vocês em ${w}.` : `seu ${s.periodShort} em ${w}.`;
+  return couple ? `a temporada de vocês em ${w}.` : `sua temporada em ${w}.`;
 }
+const genreName = (s, id) => (s.kind === 'tv' ? GENRES_TV : GENRES)[id] || (s.kind === 'tv' ? 'Séries' : 'Cinema');
 
 function personality(avg) {
   if (avg == null) return null;
@@ -198,11 +297,241 @@ const shapes = (kind) => ({
 
 const poster = (m, cls = '') => m && m.poster ? `<img class="w-poster ${cls}" src="${img(m.poster, 'w342')}" alt="${esc(m.title)}" loading="lazy">` : '';
 
+const stars = (n) => `<span class="w-stars">${'★'.repeat(n)}<span class="w-off">${'★'.repeat(5 - n)}</span></span>`;
+
+/** conquistas (de todos os tempos) — igual para filmes e séries */
+function achSlide(opts) {
+  if (!opts.achievements || !opts.achievements.length) return null;
+  const list = opts.achievements.filter((a) => opts.who === 'couple' ? a.scope === 'couple' : true);
+  const won = list.filter((a) => a.unlocked);
+  // progresso de cada etapa conta a partir da etapa anterior (ex.: de 10 até 30)
+  const ratio = (a) => (a.progress[0] - (a.from || 0)) / Math.max(1, a.progress[1] - (a.from || 0));
+  const next = list.filter((a) => !a.unlocked).sort((a, b) => ratio(b) - ratio(a));
+  const shownWon = won.slice(-3);
+  return {
+    theme: 't-ink', html: `${shapes('grid')}
+      <p class="w-kicker" data-anim>Conquistas · ${won.length} desbloqueada${won.length === 1 ? '' : 's'}</p>
+      <ul class="w-ach" data-anim>
+        ${shownWon.map((a) => `<li class="is-won"><b>${esc(a.title)}</b><span>${esc(a.desc)}</span></li>`).join('')}
+        ${next.slice(0, 6 - shownWon.length).map((a) => `<li><b>${esc(a.title)}</b><span>${esc(a.desc)}</span><i style="--w:${Math.round(Math.max(0, Math.min(1, ratio(a))) * 100)}%"></i><em>${a.progress[0]}/${a.progress[1]}</em></li>`).join('')}
+      </ul>
+      <p class="w-note small" data-anim>Todas as conquistas ficam na aba Casal.</p>`,
+  };
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const fmtDay = (t) => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+
+/** slides do recap de SÉRIES */
+function buildTVSlides(s, opts) {
+  const P = s.periodType === 'rolling' ? s.periodLabel.toLowerCase() : s.periodShort;
+  const isCouple = opts.who === 'couple';
+  const you = opts.who === 'partner' ? opts.partnerName : isCouple ? 'Vocês' : 'Você';
+  const slides = [];
+  slides.push({
+    theme: 't-red', html: `${shapes('circles')}
+      <p class="w-kicker" data-anim>Recap de séries · ${esc(P)}</p>
+      <h2 class="w-huge" data-anim>${esc(isCouple ? `${opts.name} & ${opts.partnerName}` : opts.who === 'partner' ? opts.partnerName : opts.name)},</h2>
+      <h2 class="w-huge w-huge--alt" data-anim>${subtitle(s, isCouple)}</h2>
+      <p class="w-note" data-anim>Toque para começar.</p>`,
+  });
+  if (!s.total) {
+    slides.push({
+      theme: 't-ink', html: `${shapes('rings')}
+        <p class="w-kicker" data-anim>Ainda não tem nada aqui</p>
+        <h2 class="w-big" data-anim>Nenhum episódio marcado nos últimos ${esc(P)}.</h2>
+        <p class="w-note" data-anim>Toque num episódio (na tela de temporadas) ou marque onde parou — o recap de séries se monta sozinho.</p>`,
+    });
+    if (opts.rec) slides.push(recSlide(opts.rec, s, opts));
+    return slides;
+  }
+  const fan = s.movies.slice(0, 5).map((m, i, a) => `<span class="w-fan__i" style="--i:${i - (a.length - 1) / 2};--y:${Math.abs(i - (a.length - 1) / 2) * 10}px">${poster(m)}</span>`).join('');
+  if (s.episodes) {
+    slides.push({
+      theme: 't-lime', html: `${shapes('stripes')}
+        <p class="w-kicker" data-anim>${esc(you)} ${isCouple ? 'assistiram' : 'assistiu'}</p>
+        <div class="w-mega" style="--d:${String(s.episodes).length}" data-anim><span data-count="${s.episodes}">0</span></div>
+        <p class="w-unit" data-anim>${s.episodes === 1 ? 'episódio' : 'episódios'} de ${plural(s.total, 'série', 'séries')}</p>
+        <div class="w-fan" data-anim>${fan}</div>`,
+    });
+    slides.push({
+      theme: 't-blue', html: `${shapes('rings')}
+        <p class="w-kicker" data-anim>Tempo de maratona</p>
+        <div class="w-mega" style="--d:${String(s.minutes).length}" data-anim><span data-count="${s.minutes}">0</span></div>
+        <p class="w-unit" data-anim>minutos · ${fmtH(s.minutes)}</p>
+        <p class="w-kicker w-kicker--soft" data-anim>Dava para…</p>
+        <ul class="w-list" data-anim>
+          ${pickCuriosities(s.minutes, 3).map(([n, label]) => `<li><b>${n.toLocaleString('pt-BR')}</b> ${esc(label)}</li>`).join('')}
+        </ul>`,
+    });
+  } else {
+    slides.push({
+      theme: 't-lime', html: `${shapes('stripes')}
+        <p class="w-kicker" data-anim>${esc(you)} ${isCouple ? 'terminaram' : 'terminou'}</p>
+        <div class="w-mega" style="--d:${String(s.total).length}" data-anim><span data-count="${s.total}">0</span></div>
+        <p class="w-unit" data-anim>${s.total === 1 ? 'série' : 'séries'}</p>
+        <div class="w-fan" data-anim>${fan}</div>`,
+    });
+  }
+  if (s.topShows.length) {
+    const t = s.topShows[0];
+    slides.push({
+      theme: 't-purple', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>${isCouple ? 'A série de vocês' : opts.who === 'partner' ? `A série de ${esc(opts.partnerName)}` : 'Sua série'} do período</p>
+        <div class="w-rec" data-anim>${poster(t.movie, 'w-rec__poster')}<div><h2 class="w-big w-big--sm">${esc(t.movie.title)}</h2><p>${plural(t.eps, 'episódio', 'episódios')} · ${fmtH(Math.round(t.minutes))}</p></div></div>
+        ${s.topShows.length > 1 ? `<ol class="w-bars" data-anim>${s.topShows.slice(0, 4).map((c, i) => `<li style="--w:${Math.round((c.eps / t.eps) * 100)}%;--d:${i * 90}ms"><span>${i + 1}</span><b>${esc(c.movie.title)}</b><i></i><em>${c.eps}</em></li>`).join('')}</ol>` : ''}`,
+    });
+  }
+  if (s.binge && s.binge.n >= 3) {
+    const b = s.binge, ord = b.eps.slice().sort((x, y) => x.season - y.season || x.episode - y.episode), e0 = ord[0], e1 = ord[ord.length - 1];
+    slides.push({
+      theme: 't-orange', html: `${shapes('circles')}
+        <p class="w-kicker" data-anim>Maior maratona</p>
+        <div class="w-mega" style="--d:${String(b.n).length}" data-anim><span data-count="${b.n}">0</span></div>
+        <p class="w-unit" data-anim>episódios de ${esc(b.movie.title)} num dia só</p>
+        <p class="w-note" data-anim>${esc(fmtDay(b.at))} · de T${e0.season} E${e0.episode} a T${e1.season} E${e1.episode}. “Só mais um” virou ${b.n}.</p>`,
+    });
+  }
+  if (s.topGenre) {
+    slides.push({
+      theme: 't-pink', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>Gênero que mais apareceu</p>
+        <h2 class="w-big" data-anim>${esc(genreName(s, s.topGenre))}</h2>
+        <div class="w-pct" style="--d:${String(s.genrePct).length + 1}" data-anim><span data-count="${s.genrePct}" data-suffix="%">0%</span><small>das séries</small></div>
+        <p class="w-badge" data-anim>${esc(s.badge)}</p>`,
+    });
+  }
+  if (s.topDecade && s.total >= 2) {
+    const sample = s.movies.filter((m) => m.year && Math.floor(m.year / 10) * 10 === s.topDecade).slice(0, 3);
+    slides.push({
+      theme: 't-cream', html: `${shapes('grid')}
+        <p class="w-kicker" data-anim>Séries que estrearam nos</p>
+        <div class="w-mega w-mega--decade" style="--d:3" data-anim>${String(s.topDecade).slice(2)}s</div>
+        <p class="w-note" data-anim>${sample.map((m) => esc(m.title)).join(' · ')}</p>`,
+    });
+  }
+  if (s.topCreator && s.topCreator.n >= 2) {
+    const theirs = s.movies.filter((m) => String(m.director || '').includes(s.topCreator.name)).slice(0, 3);
+    slides.push({
+      theme: 't-purple', html: `${shapes('stripes')}
+        <p class="w-kicker" data-anim>Criação que ${isCouple ? 'vocês mais viram' : 'você mais viu'}</p>
+        <h2 class="w-big" data-anim>${esc(s.topCreator.name)}</h2>
+        <div class="w-row" data-anim>${theirs.map((m) => poster(m)).join('')}</div>
+        <p class="w-note" data-anim>${plural(s.topCreator.n, 'série', 'séries')} no período.</p>`,
+    });
+  }
+  if (s.topDay != null && (s.logs.length >= 2)) {
+    slides.push({
+      theme: 't-green', html: `${shapes('rings')}
+        <p class="w-kicker" data-anim>Horário nobre</p>
+        <h2 class="w-big" data-anim>${esc(WEEKDAYS[s.topDay])}<br><span class="w-alt">de ${esc(s.topSlot)}</span></h2>
+        <p class="w-note" data-anim>É quando ${isCouple ? 'vocês mais dão' : 'você mais dá'} play no próximo episódio.</p>`,
+    });
+  }
+  if (s.finished.length) {
+    slides.push({
+      theme: 't-yellow', html: `${shapes('circles')}
+        <p class="w-kicker" data-anim>Chegaram ao último episódio</p>
+        <div class="w-mega" style="--d:${String(s.finished.length).length}" data-anim><span data-count="${s.finished.length}">0</span></div>
+        <p class="w-unit" data-anim>${s.finished.length === 1 ? 'série terminada' : 'séries terminadas'}</p>
+        <div class="w-row" data-anim>${s.finished.slice(0, 3).map((m) => poster(m)).join('')}</div>`,
+    });
+  }
+  const C = s.couple;
+  if (C && (C.myTotal || C.theirTotal || C.myShows || C.theirShows)) {
+    const byEps = C.myTotal || C.theirTotal;
+    const me = byEps ? C.myTotal : C.myShows, them = byEps ? C.theirTotal : C.theirShows, max = Math.max(1, me, them);
+    slides.push({
+      theme: 't-red', html: `${shapes('circles')}
+        <p class="w-kicker" data-anim>${esc(opts.name)} × ${esc(opts.partnerName)} · ${byEps ? 'episódios' : 'séries'}</p>
+        <div class="w-vs" data-anim>
+          <div style="--w:${Math.round((me / max) * 100)}%"><span>${esc(opts.name)}</span><i></i><b>${me}</b></div>
+          <div style="--w:${Math.round((them / max) * 100)}%"><span>${esc(opts.partnerName)}</span><i></i><b>${them}</b></div>
+        </div>
+        <p class="w-note" data-anim>${C.common.length ? `${plural(C.common.length, 'série', 'séries')} que os dois acompanharam: ${C.common.slice(0, 3).map((m) => esc(m.title)).join(', ')}.` : 'Nenhuma série em comum no período. Hora de um Series Merge.'}</p>`,
+    });
+  }
+  if (C && C.together.length) {
+    slides.push({
+      theme: 't-purple', html: `${shapes('circles')}
+        <p class="w-kicker" data-anim>Lado a lado</p>
+        <div class="w-mega" style="--d:${String(C.together.length).length}" data-anim><span data-count="${C.together.length}">0</span></div>
+        <p class="w-unit" data-anim>${C.together.length === 1 ? 'série terminada juntos' : 'séries terminadas juntos'}</p>
+        <p class="w-note" data-anim>${C.together.slice(0, 3).map((m) => esc(m.title)).join(' · ')}</p>`,
+    });
+  }
+  if (C && C.pairs.length) {
+    slides.push({
+      theme: 't-yellow', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>Nota média do casal</p>
+        <div class="w-mega" style="--d:3" data-anim><span data-count="${C.coupleAvg.toFixed(1)}" data-decimals="1">0</span></div>
+        <p class="w-unit" data-anim>de 5 estrelas</p>
+        ${C.bestPair ? `<p class="w-note" data-anim>A favorita dos dois: <b>${esc(C.bestPair.movie.title)}</b> — ${esc(opts.name)} ${stars(C.bestPair.a)} · ${esc(opts.partnerName)} ${stars(C.bestPair.b)}</p>` : ''}
+        <p class="w-note" data-anim>${C.agree ? `Deram a mesma nota em ${plural(C.agree, 'série', 'séries')}.` : ''}</p>`,
+    });
+  } else if (s.avgStars) {
+    slides.push({
+      theme: 't-yellow', html: `${shapes('blob')}
+        <p class="w-kicker" data-anim>${isCouple ? 'Vocês deram' : opts.who === 'partner' ? `${esc(opts.partnerName)} deu` : 'Você deu'} em média</p>
+        <div class="w-mega" style="--d:3" data-anim><span data-count="${s.avgStars.toFixed(1)}" data-decimals="1">0</span></div>
+        <p class="w-unit" data-anim>estrelas em ${plural(s.rated, 'série', 'séries')}</p>
+        ${s.topStar ? `<p class="w-note" data-anim>Nota máxima: <b>${esc(s.topStar.movie.title)}</b> ${stars(s.topStar.rating)}${s.topStar.review ? ` — “${esc(s.topStar.review)}”` : ''}</p>` : ''}`,
+    });
+  }
+  const ach = achSlide(opts); if (ach) slides.push(ach);
+  if (s.periodType === 'year' && s.episodes) {
+    const MON = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    const max = Math.max(1, ...s.byMonth), bestM = s.byMonth.indexOf(max);
+    slides.push({
+      theme: 't-green', html: `${shapes('grid')}
+        <p class="w-kicker" data-anim>${isCouple ? 'O mês mais maratonado de vocês' : 'Seu mês mais maratonado'}</p>
+        <h2 class="w-big" data-anim>${cap(MONTHS[bestM])}</h2>
+        <div class="w-months" data-anim>${s.byMonth.map((n, i) => `<div class="${i === bestM ? 'is-top' : ''}"><i style="--h:${Math.round((n / max) * 100)}%"></i><span>${MON[i]}</span></div>`).join('')}</div>
+        <p class="w-note" data-anim>${plural(max, 'episódio', 'episódios')} só nesse mês.</p>`,
+    });
+    const first = s.logs[s.logs.length - 1], last = s.logs[0];
+    if (first && last && first !== last) {
+      slides.push({
+        theme: 't-cream', html: `${shapes('rings')}
+          <p class="w-kicker" data-anim>Do primeiro ao último episódio</p>
+          <div class="w-duel" data-anim>
+            <div>${poster(first.show)}<b>${esc(fmtDay(first.at))}</b><span>${esc(first.show.title)} · T${first.season} E${first.episode}</span></div>
+            <div>${poster(last.show)}<b>${esc(fmtDay(last.at))}</b><span>${esc(last.show.title)} · T${last.season} E${last.episode}</span></div>
+          </div>`,
+      });
+    }
+  }
+  if (opts.rec) slides.push(recSlide(opts.rec, s, opts));
+  const tiles = [
+    ['Séries', s.total], ['Episódios', s.episodes],
+    ['Gênero', s.topGenre ? genreName(s, s.topGenre) : '—'], ['Horas', Math.round(s.minutes / 60)],
+  ];
+  slides.push(summarySlide(s, P, tiles));
+  return slides;
+}
+
+function summarySlide(s, P, tiles) {
+  return {
+    theme: 't-ink', html: `
+      <p class="w-kicker" data-anim>Resumo · ${esc(P)}</p>
+      <div class="w-summary" data-anim>
+        <div class="w-summary__posters">${s.movies.slice(0, 4).map((m) => poster(m)).join('')}</div>
+        <dl>${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+        ${s.badge ? `<p class="w-summary__badge">${esc(s.badge)}</p>` : ''}
+      </div>
+      <div class="w-actions" data-anim>
+        <button class="btn" data-recap="share" type="button"><span>Compartilhar no story</span></button>
+        <button class="btn btn--link w-replay" data-recap="replay" type="button">Ver de novo</button>
+      </div>`,
+  };
+}
+
 /**
  * Retorna a lista de slides: { theme, html, count?: [{sel, to, suffix}] }
  * opts: { who, name, partnerName, rec }
  */
 export function buildSlides(s, opts) {
+  if (s.kind === 'tv') return buildTVSlides(s, opts);
   const P = s.periodType === 'rolling' ? s.periodLabel.toLowerCase() : s.periodShort;
   const isCouple = opts.who === 'couple';
   const you = opts.who === 'partner' ? opts.partnerName : isCouple ? 'Vocês' : 'Você';
@@ -328,7 +657,6 @@ export function buildSlides(s, opts) {
     });
   }
 
-  const stars = (n) => `<span class="w-stars">${'★'.repeat(n)}<span class="w-off">${'★'.repeat(5 - n)}</span></span>`;
   const C = s.couple;
 
   // filmes vistos JUNTOS (dado real do "assistimos juntos")
@@ -375,23 +703,7 @@ export function buildSlides(s, opts) {
   }
 
   // conquistas (de todos os tempos)
-  if (opts.achievements && opts.achievements.length) {
-    const list = opts.achievements.filter((a) => opts.who === 'couple' ? a.scope === 'couple' : true);
-    const won = list.filter((a) => a.unlocked);
-    // progresso de cada etapa conta a partir da etapa anterior (ex.: de 10 até 30)
-    const ratio = (a) => (a.progress[0] - (a.from || 0)) / Math.max(1, a.progress[1] - (a.from || 0));
-    const next = list.filter((a) => !a.unlocked).sort((a, b) => ratio(b) - ratio(a));
-    const shownWon = won.slice(-3);
-    slides.push({
-      theme: 't-ink', html: `${shapes('grid')}
-        <p class="w-kicker" data-anim>Conquistas · ${won.length} desbloqueada${won.length === 1 ? '' : 's'}</p>
-        <ul class="w-ach" data-anim>
-          ${shownWon.map((a) => `<li class="is-won"><b>${esc(a.title)}</b><span>${esc(a.desc)}</span></li>`).join('')}
-          ${next.slice(0, 6 - shownWon.length).map((a) => `<li><b>${esc(a.title)}</b><span>${esc(a.desc)}</span><i style="--w:${Math.round(Math.max(0, Math.min(1, ratio(a))) * 100)}%"></i><em>${a.progress[0]}/${a.progress[1]}</em></li>`).join('')}
-        </ul>
-        <p class="w-note small" data-anim>Todas as conquistas ficam na aba Casal.</p>`,
-    });
-  }
+  const ach = achSlide(opts); if (ach) slides.push(ach);
 
   // ---- Wrapped do ano: slides extras
   if (s.periodType === 'year' && s.total) {
@@ -430,19 +742,7 @@ export function buildSlides(s, opts) {
     ['Filmes', s.total], ['Minutos', s.minutes],
     ['Gênero', s.topGenre ? GENRES[s.topGenre] : '—'], ['Década', s.topDecade ? `${String(s.topDecade).slice(2)}s` : '—'],
   ];
-  slides.push({
-    theme: 't-ink', html: `
-      <p class="w-kicker" data-anim>Resumo · ${esc(P)}</p>
-      <div class="w-summary" data-anim>
-        <div class="w-summary__posters">${s.movies.slice(0, 4).map((m) => poster(m)).join('')}</div>
-        <dl>${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-        ${s.badge ? `<p class="w-summary__badge">${esc(s.badge)}</p>` : ''}
-      </div>
-      <div class="w-actions" data-anim>
-        <button class="btn" data-recap="share" type="button"><span>Compartilhar no story</span></button>
-        <button class="btn btn--link w-replay" data-recap="replay" type="button">Ver de novo</button>
-      </div>`,
-  });
+  slides.push(summarySlide(s, P, tiles));
   return slides;
 }
 
@@ -504,12 +804,17 @@ export async function renderShareImage(s, opts) {
     const w = g.measureText(String(big)).width;
     g.font = '800 54px "Inter Tight", sans-serif'; g.fillText(label, 76 + w + 30, y - 24);
   };
-  row(840, s.total, s.total === 1 ? 'filme' : 'filmes');
-  row(1080, s.minutes, 'minutos');
+  if (s.kind === 'tv') {
+    row(840, s.episodes || s.total, s.episodes ? (s.episodes === 1 ? 'episódio' : 'episódios') : (s.total === 1 ? 'série' : 'séries'));
+    row(1080, s.episodes ? s.minutes : s.finished.length, s.episodes ? 'minutos' : 'terminadas');
+  } else {
+    row(840, s.total, s.total === 1 ? 'filme' : 'filmes');
+    row(1080, s.minutes, 'minutos');
+  }
   g.font = '700 40px "Inter Tight", sans-serif';
   g.fillText('GÊNERO DO PERÍODO', 80, 1180);
   g.font = '900 88px "Inter Tight", sans-serif';
-  g.fillText(s.topGenre ? GENRES[s.topGenre] : '—', 80, 1270);
+  g.fillText(s.topGenre ? genreName(s, s.topGenre) : '—', 80, 1270);
   if (s.badge) {
     g.font = '800 44px "Inter Tight", sans-serif';
     const bw = g.measureText(s.badge).width + 60;
@@ -530,7 +835,7 @@ export async function renderShareImage(s, opts) {
 
   g.fillStyle = FG;
   g.font = 'italic 400 54px "Instrument Serif", serif';
-  g.fillText('Filmes para assistir', 80, H - 90);
+  g.fillText(s.kind === 'tv' ? 'Séries para assistir' : 'Filmes para assistir', 80, H - 90);
   return new Promise((resolve) => c.toBlob(resolve, 'image/png'));
 }
 function roundRect(g, x, y, w, h, r) {
@@ -554,7 +859,7 @@ function recSlide(rec, s, opts) {
         ${poster(rec, 'w-rec__poster')}
         <div><h2 class="w-big w-big--sm">${esc(rec.title)}</h2><p>${rec.year || ''}${rec.vote ? ` · nota ${String(rec.vote).replace('.', ',')}` : ''}</p></div>
       </div>
-      <p class="w-note" data-anim>${s.topGenre ? `Porque ${GENRES[s.topGenre].toLowerCase()} dominou o período.` : 'Um dos mais bem avaliados para começar.'}</p>
+      <p class="w-note" data-anim>${s.topGenre ? `Porque ${genreName(s, s.topGenre).toLowerCase()} dominou o período.` : s.kind === 'tv' ? 'Uma das mais bem avaliadas para começar.' : 'Um dos mais bem avaliados para começar.'}</p>
       <div class="w-actions" data-anim data-id="${esc(rec.id)}">
         <button class="btn btn--wl" data-action="watchlist" type="button"><span>Quero ver</span></button>
         <button class="btn" data-action="details" type="button"><span>Detalhes</span></button>

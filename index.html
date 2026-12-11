@@ -136,7 +136,11 @@
       <div class="recap">
         <div class="recap__aside" data-reveal>
           <p class="kicker">Recap</p>
-          <h1 class="display">Sua temporada<br><em>em filmes</em></h1>
+          <h1 class="display" id="recap-title">Sua temporada<br><em>em filmes</em></h1>
+          <div class="kind-seg" role="tablist" aria-label="Filmes ou séries">
+            <button class="kind-seg__btn is-active" type="button" role="tab" aria-selected="true" data-kindset="movie"><i data-lucide="clapperboard"></i><span>Filmes</span></button>
+            <button class="kind-seg__btn" type="button" role="tab" aria-selected="false" data-kindset="tv"><i data-lucide="tv"></i><span>Séries</span></button>
+          </div>
           <div class="recap__controls" id="recap-controls"></div>
           <button class="btn btn--primary recap__open" id="recap-open" type="button" data-own-pop><i data-lucide="play"></i><span>Ver recap</span></button>
           <p class="muted small">Toque à direita para avançar, à esquerda para voltar, segure para pausar.</p>

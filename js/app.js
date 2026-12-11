@@ -2,7 +2,7 @@
 import * as TMDB from './tmdb.js';
 import * as Cloud from './cloud.js';
 import { runMerge } from './merge.js';
-import { computeStats, buildSlides, PERIODS, renderShareImage, periodInfo, archive } from './recap.js';
+import { computeStats, computeTVStats, buildSlides, PERIODS, renderShareImage, periodInfo, archive } from './recap.js';
 import { computeAchievements, computeTracks } from './achievements.js';
 import { Playlist } from './playlist.js';
 
@@ -49,6 +49,7 @@ const Kind = {
     Home.switchKind();
     if (Router.current === 'list') MyList.render();
     if (Router.current === 'merge') Casal.render();
+    if (Router.current === 'recap') { Recap.renderControls(); Recap.start(); }
     syncActionStates();
   },
   apply() {
@@ -62,6 +63,7 @@ const Kind = {
       : 'Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.';
     const si = $('#search-input'); if (si) si.placeholder = tv ? 'Buscar uma série — Breaking Bad, Dark…' : 'Buscar um título — Interestelar, Batman…';
     const sl = $('#search-label'); if (sl) sl.textContent = tv ? 'Buscar série' : 'Buscar filme';
+    const rt = $('#recap-title'); if (rt) rt.innerHTML = `Sua temporada<br><em>em ${tv ? 'séries' : 'filmes'}</em>`;
     $$('[data-kindset]').forEach((b) => { const on = b.dataset.kindset === this.cur; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); });
     document.title = `${tv ? 'Séries' : 'Filmes'} para Assistir`;
   },
@@ -1057,9 +1059,10 @@ const Episodes = {
     const sh = Playlist.findShow(show);
     const url = play && sh ? Playlist.episodeUrl(sh, s, e) : null;
     if (url) window.open(url, '_blank', 'noopener');
-    const epName = name || (this.show && this.show.id === show.id && this.season === s ? (this.eps.find((x) => x.n === e) || {}).name : '') || '';
+    const epObj = this.show && this.show.id === show.id && this.season === s ? this.eps.find((x) => x.n === e) || {} : {};
+    const epName = name || epObj.name || '';
     try {
-      await Cloud.setProgress(show, s, e, epName);
+      await Cloud.setProgress(show, s, e, epName, epObj.runtime || null);
     } catch (err) { console.error(err); toast(tvSaveError(err)); return; }
     const seasons = (show.seasons || []).filter((x) => x.n > 0);
     const last = seasons[seasons.length - 1];
@@ -2400,9 +2403,10 @@ const Recap = {
     label.textContent = 'Gerando imagem…'; btn.disabled = true;
     try {
       const blob = await renderShareImage(this.stats, this.opts);
-      const file = new File([blob], 'recap-filmes-para-assistir.png', { type: 'image/png' });
+      const tvk = this.stats.kind === 'tv';
+      const file = new File([blob], tvk ? 'recap-series-para-assistir.png' : 'recap-filmes-para-assistir.png', { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Meu recap de filmes' }).catch(() => {});
+        await navigator.share({ files: [file], title: tvk ? 'Meu recap de séries' : 'Meu recap de filmes' }).catch(() => {});
       } else {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob); a.download = file.name;
@@ -2412,6 +2416,36 @@ const Recap = {
       }
     } catch (err) { console.error(err); toast('Não consegui gerar a imagem'); }
     label.textContent = old; btn.disabled = false;
+  },
+
+  /** séries: histórico de episódios + séries terminadas de cada um (o casal junta os dois, sem repetir episódio) */
+  tvSrc(who) {
+    const toList = (m) => [...m.values()].filter((e) => e.movie && e.watchedAt);
+    const mine = { log: S.tv.my.log || [], watched: toList(S.tv.my.watched) };
+    const theirs = { log: S.tv.their.log || [], watched: toList(S.tv.their.watched) };
+    if (who === 'partner') return theirs;
+    if (who === 'couple') {
+      const eps = new Map();
+      [...mine.log, ...theirs.log].forEach((x) => { const k = `${x.show.id}|${x.season}|${x.episode}`; const p = eps.get(k); if (!p || x.at < p.at) eps.set(k, x); });
+      const all = new Map();
+      [...mine.watched, ...theirs.watched].forEach((e) => { const p = all.get(e.movie.id); if (!p || e.watchedAt < p.watchedAt) all.set(e.movie.id, e); });
+      return { log: [...eps.values()], watched: [...all.values()] };
+    }
+    return mine;
+  },
+  /** carrega o histórico de episódios (seu e do par) e redesenha quando chega */
+  needLogs() {
+    if (!S.user) return Promise.resolve();
+    const want = [['my', S.user.uid]];
+    if (S.couple && S.partnerId) want.push(['their', S.partnerId]);
+    const missing = want.filter(([w, uid]) => !(S.tv[w].log && S.tv[w].logUid === uid));
+    if (!missing.length) return Promise.resolve();
+    return Promise.all(missing.map(([w]) => Cloud.loadTvLog(w)));
+  },
+  logsReady() {
+    const okMy = S.tv.my.log && S.user && S.tv.my.logUid === S.user.uid;
+    const okTheir = !S.couple || !S.partnerId || (S.tv.their.log && S.tv.their.logUid === S.partnerId);
+    return !!(okMy && okTheir);
   },
 
   entries(who) {
@@ -2429,14 +2463,28 @@ const Recap = {
     const whos = [['me', myName()]];
     if (S.couple) whos.push(['partner', partnerName()], ['couple', 'Casal']);
     if (!whos.some((w) => w[0] === this.who)) this.who = 'me';
-    // arquivo: meses fechados e Wrapped do ano (só os que têm filmes)
-    const arc = archive(this.entries(this.who));
+    const tv = Kind.tv;
+    if (tv && !this.logsReady()) {
+      this.needLogs().then(() => { if (Router.current === 'recap' && Kind.tv && this.logsReady()) { this.renderControls(); if (!this.open) this.start(); } });
+    }
+    // arquivo: meses fechados e Wrapped do ano (só os que têm filmes/episódios)
+    const tvs = tv ? this.tvSrc(this.who) : null;
+    const arc = archive(tv ? [...tvs.log.map((x) => ({ movie: x.show, watchedAt: x.at })), ...tvs.watched] : this.entries(this.who));
     const archived = [...arc.years, ...arc.months];
     $('#recap-controls').innerHTML = `
       <div class="seg seg--small">${Object.entries(PERIODS).map(([k, p]) => `<button class="seg__btn ${k === this.period ? 'is-active' : ''}" data-period="${k}" type="button">${p.label}</button>`).join('')}</div>
       <div class="seg seg--small">${whos.map(([k, l]) => `<button class="seg__btn ${k === this.who ? 'is-active' : ''}" data-who="${k}" type="button">${esc(l)}</button>`).join('')}</div>
       ${archived.length ? `<p class="kicker recap__arc-k">Recaps prontos</p>
       <div class="recap__arc">${archived.map((a) => `<button class="chip-btn ${a.key === this.period ? 'is-active' : ''} ${a.type === 'year' ? 'is-year' : ''}" data-period="${a.key}" type="button">${esc(a.type === 'year' ? a.label : a.label.replace(/ \d{4}$/, (y) => ' ’' + y.trim().slice(2)))}<sup>${a.n}</sup></button>`).join('')}</div>` : ''}`;
+    if (tv) {
+      const t = computeTVStats(tvs, this.period);
+      const epsOf = new Map(t.topShows.map((c) => [c.movie.id, c.eps]));
+      $('#recap-list').innerHTML = !this.logsReady() ? '<p class="muted small"><span class="spinner"></span>Carregando os episódios…</p>'
+        : t.movies.length
+          ? t.movies.slice(0, 12).map((m) => { const n = epsOf.get(m.id); return `<div class="mini" data-id="${esc(m.id)}">${posterHTML(reg(m), 'poster--mini', 'w92')}<div><b>${esc(m.title)}</b><small>${esc([m.year, n ? `${n} episódio${n > 1 ? 's' : ''}` : t.finished.some((x) => x.id === m.id) ? 'terminada' : ''].filter(Boolean).join(' · '))}</small></div></div>`; }).join('')
+          : '<p class="muted small">Nenhum episódio no período. O recap de séries conta os episódios que você marca na tela de temporadas.</p>';
+      return;
+    }
     const s = computeStats(this.entries(this.who), this.period);
     $('#recap-list').innerHTML = s.movies.length
       ? s.movies.slice(0, 12).map((m) => `<div class="mini" data-id="${esc(m.id)}">${posterHTML(reg(m), 'poster--mini', 'w92')}<div><b>${esc(m.title)}</b><small>${esc([m.year, fmtRuntime(m.runtime)].filter(Boolean).join(' · '))}</small></div></div>`).join('')
@@ -2444,21 +2492,31 @@ const Recap = {
   },
 
   async start(forceOpen) {
-    const entries = this.entries(this.who);
-    const cmp = S.couple ? { mine: this.entries('me'), theirs: this.entries('partner') } : null;
-    const s = computeStats(entries, this.period, cmp);
+    const tv = Kind.tv, kind = Kind.cur;
+    const tok = this.startTok = (this.startTok || 0) + 1;
+    if (tv && !this.logsReady()) { await this.needLogs(); if (tok !== this.startTok) return; }
+    let s;
+    if (tv) {
+      s = computeTVStats(this.tvSrc(this.who), this.period, S.couple ? { mine: this.tvSrc('me'), theirs: this.tvSrc('partner') } : null);
+    } else {
+      const cmp = S.couple ? { mine: this.entries('me'), theirs: this.entries('partner') } : null;
+      s = computeStats(this.entries(this.who), this.period, cmp);
+    }
     let rec = null;
     try {
-      const seen = new Set([...S.my.watched.keys(), ...S.their.watched.keys()]);
-      const params = { sort_by: 'vote_average.desc', 'vote_count.gte': 900, page: 1 + Math.floor(Math.random() * 4) };
+      const st = Kind.store();
+      const seen = new Set([...st.my.watched.keys(), ...st.their.watched.keys(),
+        ...(tv ? [...S.tv.my.progress.keys(), ...S.tv.their.progress.keys(), ...(S.tv.my.log || []).map((x) => x.show.id)] : [])]);
+      const params = { sort_by: 'vote_average.desc', 'vote_count.gte': tv ? 250 : 900, page: 1 + Math.floor(Math.random() * 4) };
       if (s.topGenre) params.with_genres = s.topGenre;
-      const l = (await TMDB.discover(params)).filter((m) => !seen.has(m.id) && m.poster);
+      const l = (await TMDB.discover(params, kind)).filter((m) => !seen.has(m.id) && m.poster);
       rec = l.length ? reg(l[Math.floor(Math.random() * Math.min(6, l.length))]) : null;
     } catch { /* sem recomendação */ }
-    const mineE = this.entries('me'), theirsE = this.entries('partner');
+    if (tok !== this.startTok) return;
+    const [mineA, theirsA, oA] = achArgs(kind);
     const achievements = this.who === 'partner'
-      ? computeAchievements(theirsE, mineE, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 })
-      : computeAchievements(mineE, theirsE, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
+      ? computeAchievements(theirsA, mineA, { ...oA, myProgress: oA.theirProgress, theirProgress: oA.myProgress })
+      : computeAchievements(mineA, theirsA, oA);
     this.stats = s;
     this.opts = { who: this.who, name: myName(), partnerName: partnerName(), rec, achievements };
     this.slides = buildSlides(s, this.opts);
@@ -2466,7 +2524,7 @@ const Recap = {
     root.innerHTML = `
       <div class="stories__bars">${this.slides.map(() => '<span class="sbar"><i></i></span>').join('')}</div>
       <div class="stories__top">
-        <span class="stories__brand">Recap</span>
+        <span class="stories__brand">Recap${tv ? ' · séries' : ''}</span>
         <span class="stories__range">${esc(periodInfo(this.period).label)}</span>
         <button class="stories__btn" data-recap="pp" type="button" aria-label="Pausar"><i data-lucide="pause"></i></button>
         <button class="stories__btn stories__close" data-recap="close" type="button" aria-label="Fechar"><i data-lucide="x"></i></button>
@@ -3142,6 +3200,8 @@ function boot() {
       if (Router.current === 'merge') Casal.render();
       else if (S.couple && CS().match) Match.render();
     }
+    if (what === 'tvLogRules') toast('O histórico de episódios (recap de séries) precisa das regras novas do Firebase: publique o firestore.rules.');
+    if (what === 'tvLog' && Router.current === 'recap' && Kind.tv && !Recap.open) Recap.renderControls();
     if (what === 'tvRules') toast('As séries ainda não salvam na sua conta: falta publicar as regras novas do Firebase (firestore.rules).');
     if (what === 'my') TogetherNotice.check();
     if (what === 'sessions' || what === 'couple') { Agenda.renderHome(); Agenda.remind(); }
