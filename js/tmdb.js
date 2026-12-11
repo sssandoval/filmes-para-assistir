@@ -135,6 +135,7 @@ export async function details(id) {
   mv.director = dir ? dir.name : null;
   mv.directorId = dir ? dir.id : null;
   mv.cast = ((d.credits && d.credits.cast) || []).slice(0, 6).map((c) => c.name);
+  mv.castPeople = ((d.credits && d.credits.cast) || []).slice(0, 6).map((c) => ({ id: c.id, name: c.name }));
   mv.keywords = ((d.keywords && d.keywords.keywords) || []).map((k) => k.name);
   mv.keywordIds = ((d.keywords && d.keywords.keywords) || []).map((k) => k.id);
   mv.tagline = d.tagline || '';
@@ -154,6 +155,19 @@ export async function details(id) {
   return mv;
 }
 const prov = (p) => ({ name: p.provider_name, logo: img(p.logo_path, 'w92') });
+
+/** Filmografia de uma pessoa: como diretor(a) (role 'director') ou no elenco (role 'cast') */
+export async function person(id, role = 'cast') {
+  const d = await get(`/person/${id}`, { append_to_response: 'movie_credits' });
+  const cr = d.movie_credits || {};
+  const raw = role === 'director' ? (cr.crew || []).filter((c) => c.job === 'Director') : (cr.cast || []);
+  const seen = new Set();
+  const movies = raw
+    .filter((m) => !seen.has(m.id) && seen.add(m.id) && m.release_date)
+    .map((m) => ({ ...normalize(m), character: role === 'cast' ? m.character || '' : '' }))
+    .sort((a, b) => (b.year || 0) - (a.year || 0) || b.popularity - a.popularity);
+  return { id: String(d.id), name: d.name || '', photo: img(d.profile_path, 'w185'), movies };
+}
 
 export async function discover(params) {
   const data = await get('/discover/movie', { include_adult: 'false', ...params });

@@ -1485,3 +1485,80 @@ html.home-locked body { overscroll-behavior: none; }
 .pl__bm { cursor: grab; }
 .pl__help kbd { font: inherit; font-size: .8em; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; }
 .pl__help--soft { border-color: var(--line); background: transparent; margin-bottom: 10px; }
+
+/* =========================================================================
+   Minha lista — busca, ordenação e filtro por gênero
+   ========================================================================= */
+.lfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 14px 0 6px; }
+.lfilter__search {
+  flex: 1 1 100%; display: flex; align-items: center; gap: 8px;
+  border-bottom: 1px solid var(--line-2); color: var(--muted); transition: border-color .2s;
+}
+.lfilter__search:focus-within { border-color: var(--text); }
+.lfilter__search svg { width: 16px; height: 16px; flex-shrink: 0; }
+.lfilter__search input {
+  flex: 1; min-width: 0; height: 42px; background: none; border: 0; outline: 0; color: var(--text); font-size: 15px;
+}
+.lfilter__search input::placeholder { color: var(--faint); }
+.lfilter__search input::-webkit-search-cancel-button { display: none; }
+.lfilter__clear { display: grid; place-items: center; width: 30px; height: 30px; color: var(--muted); }
+.lfilter__sel {
+  position: relative; display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0;
+  height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--muted);
+}
+.lfilter__sel:focus-within { border-color: var(--text); }
+.lfilter__sel svg { width: 14px; height: 14px; flex-shrink: 0; }
+.lfilter__sel select {
+  flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text);
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em; cursor: pointer; text-overflow: ellipsis;
+}
+.lfilter__sel select option { background: var(--bg-2); color: var(--text); }
+.lfilter__count { flex: 1 1 100%; margin: 0; min-height: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.lfilter__count:empty { display: none; }
+@media (min-width: 760px) {
+  .lfilter__search { flex: 2 1 280px; }
+  .lfilter__sel { flex: 0 1 220px; }
+}
+
+/* =========================================================================
+   Filmografia (diretor / elenco)
+   ========================================================================= */
+.person-link {
+  display: inline; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px;
+}
+.person-link:hover, .person-link:focus-visible { text-decoration-color: var(--gold); color: var(--text); }
+.filmo { padding-top: 22px; }
+.filmo__head { display: grid; gap: 14px; margin-bottom: 14px; padding-right: 48px; }
+.filmo__back { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.filmo__back svg { width: 16px; height: 16px; }
+.filmo__who { display: flex; align-items: center; gap: 14px; }
+.filmo__photo { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line-2); flex-shrink: 0; }
+.filmo__who .kicker { margin: 0 0 6px; }
+.filmo__sum { margin: 0 0 18px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.filmo__sum b { color: var(--text); font-weight: 500; }
+.filmo__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px 12px; }
+.filmo__item { display: grid; gap: 4px; align-content: start; min-width: 0; }
+.filmo__open { position: relative; display: block; padding: 0; background: none; border: 0; cursor: pointer; }
+.poster--filmo { width: 100%; }
+.filmo__item:not(.is-seen) .poster--filmo { opacity: .82; }
+.filmo__item.is-seen .poster--filmo { outline: 1px solid var(--gold); outline-offset: 2px; }
+.filmo__tag {
+  position: absolute; left: 6px; bottom: 6px; right: 6px; padding: 3px 6px; border-radius: 3px;
+  background: rgba(12, 11, 9, .86); color: var(--gold);
+  font-family: var(--mono); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; text-align: center;
+}
+.filmo__title { font-weight: 500; font-size: .86rem; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.filmo__meta { color: var(--muted); font-size: .74rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* =========================================================================
+   Playlist — link escondido com botão de mostrar
+   ========================================================================= */
+.pl__mask { position: relative; flex: 1; min-width: 0; display: flex; }
+.pl__mask input { width: 100%; padding-right: 40px !important; }
+.pl__eye {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 34px; height: 34px; background: none; border: 0; color: var(--muted); cursor: pointer;
+}
+.pl__eye:hover { color: var(--text); }
+.pl__eye svg { width: 17px; height: 17px; }

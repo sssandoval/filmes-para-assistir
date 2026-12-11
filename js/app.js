@@ -102,7 +102,8 @@ function reg(m) {
 }
 async function full(id) {
   const m = registry.get(id);
-  if (m && m.director !== undefined && m.runtime) return m;
+  // castPeople só existe quando os detalhes completos já vieram do TMDB (o que está salvo na lista não tem elenco)
+  if (m && m.director !== undefined && m.runtime && m.castPeople) return m;
   return reg(await TMDB.details(id));
 }
 
@@ -650,8 +651,10 @@ const Details = {
       ${mv.tagline ? `<p class="details__tagline">“${esc(mv.tagline)}”</p>` : ''}
       <p class="details__plot">${loading ? '<span class="spinner"></span>Carregando…' : esc(mv.overview || 'Sinopse indisponível em português.')}</p>
       ${mv.director || (mv.cast && mv.cast.length) ? `<dl class="details__credits">
-        ${mv.director ? `<div><dt>Direção</dt><dd>${esc(mv.director)}</dd></div>` : ''}
-        ${mv.cast && mv.cast.length ? `<div><dt>Elenco</dt><dd>${esc(mv.cast.slice(0, 4).join(', '))}</dd></div>` : ''}
+        ${mv.director ? `<div><dt>Direção</dt><dd>${mv.directorId ? personLink(mv.directorId, mv.director, 'director') : esc(mv.director)}</dd></div>` : ''}
+        ${mv.cast && mv.cast.length ? `<div><dt>Elenco</dt><dd>${mv.castPeople && mv.castPeople.length
+          ? mv.castPeople.slice(0, 4).map((c) => personLink(c.id, c.name, 'cast')).join(', ')
+          : esc(mv.cast.slice(0, 4).join(', '))}</dd></div>` : ''}
       </dl>` : ''}
       ${playBlockHTML(mv)}
       ${actionButtons({ couple: true, trailer: !!mv.trailer })}
@@ -669,6 +672,57 @@ const Details = {
         <a class="where__item" href="https://www.google.com/search?q=${encodeURIComponent('onde assistir ' + (mv.original || mv.title) + ' ' + (mv.year || ''))}" target="_blank" rel="noopener"><span>Google<small>Busca rápida</small></span><i data-lucide="external-link"></i></a>
       </div>
     </div>`;
+  },
+};
+
+/* =========================================================================
+   FILMOGRAFIA — toque no nome do diretor ou de um ator nos detalhes
+   ========================================================================= */
+function personLink(id, name, role) {
+  return `<button class="person-link" type="button" data-person="${esc(id)}" data-role="${role}">${esc(name)}</button>`;
+}
+
+const Filmo = {
+  token: 0,
+  async open(pid, role, name) {
+    const back = Details.current;
+    const backTitle = back && registry.get(back) ? registry.get(back).title : '';
+    const tk = ++this.token;
+    const head = (photo) => `<div class="filmo__head">
+        ${back ? `<button class="btn btn--link filmo__back" type="button" data-filmo-back="${esc(back)}"><i data-lucide="arrow-left"></i><span>${esc(backTitle || 'Voltar')}</span></button>` : ''}
+        <div class="filmo__who">
+          ${photo ? `<img class="filmo__photo" src="${photo}" alt="" loading="lazy">` : ''}
+          <div><p class="kicker">${role === 'director' ? 'Filmes que dirigiu' : 'Filmes em que atuou'}</p>
+          <h2 class="invite__title">${esc(name)}</h2></div>
+        </div>
+      </div>`;
+    Sheet.open(`<div class="filmo">${head(null)}<p class="muted"><span class="spinner"></span>Carregando filmografia…</p></div>`);
+    $('#sheet .sheet__panel').scrollTop = 0;
+    let P;
+    try { P = await TMDB.person(pid, role); } catch { if (tk === this.token) toast('Não consegui carregar a filmografia'); return; }
+    if (tk !== this.token || !$('#sheet-content .filmo')) return;
+    Details.current = null;
+    const pn = partnerName().split(/\s+/)[0];
+    const seenMe = P.movies.filter((m) => S.my.watched.has(m.id)).length;
+    const seenThem = S.couple ? P.movies.filter((m) => S.their.watched.has(m.id)).length : 0;
+    const items = P.movies.map((m) => {
+      const mv = reg(m);
+      const me = S.my.watched.has(mv.id), them = S.couple && S.their.watched.has(mv.id);
+      const tag = me && them ? 'Vocês dois viram' : me ? 'Você viu' : them ? `${esc(pn)} viu` : '';
+      return `<div class="filmo__item ${me || them ? 'is-seen' : ''}" data-id="${esc(mv.id)}">
+        <button class="filmo__open" data-action="details" type="button" aria-label="Detalhes de ${esc(mv.title)}">
+          ${posterHTML(mv, 'poster--filmo', 'w185')}
+          ${tag ? `<span class="filmo__tag">${tag}</span>` : ''}
+        </button>
+        <b class="filmo__title">${esc(mv.title)}</b>
+        <small class="filmo__meta">${esc([mv.year, m.character].filter(Boolean).join(' · '))}</small>
+      </div>`;
+    }).join('');
+    $('#sheet-content').innerHTML = `<div class="filmo">${head(P.photo)}
+      <p class="filmo__sum">${P.movies.length} filme${P.movies.length === 1 ? '' : 's'} · você viu <b>${seenMe}</b>${S.couple ? ` · ${esc(pn)} viu <b>${seenThem}</b>` : ''}</p>
+      ${items ? `<div class="filmo__grid">${items}</div>` : '<p class="muted">Nenhum filme encontrado.</p>'}
+    </div>`;
+    icons();
   },
 };
 
@@ -1670,11 +1724,48 @@ const Merge = {
    ========================================================================= */
 const MyList = {
   tab: 'watched',
+  q: '', sort: 'recent', genre: 'all',
   init() {
     $('#list-tabs').addEventListener('click', (e) => {
       const b = e.target.closest('[data-ltab]'); if (!b) return;
-      this.tab = b.dataset.ltab; this.render();
+      this.tab = b.dataset.ltab; this.genre = 'all'; this.render();
     });
+    const search = $('#list-search');
+    const run = debounce(() => this.render(), 180);
+    search.addEventListener('input', () => { this.q = search.value.trim(); $('#list-search-clear').hidden = !search.value; run(); });
+    $('#list-search-clear').addEventListener('click', () => { search.value = ''; this.q = ''; $('#list-search-clear').hidden = true; this.render(); search.focus(); });
+    $('#list-sort').addEventListener('change', (e) => { this.sort = e.target.value; this.render(); });
+    $('#list-genre').addEventListener('change', (e) => { this.genre = e.target.value; this.render(); });
+  },
+  /** opções de ordenação da aba atual (nota pessoal só existe nos vistos) */
+  sorts() {
+    const rated = this.tab === 'watched' || this.tab === 'partner';
+    const pn = partnerName().split(/\s+/)[0];
+    return [
+      ['recent', rated ? 'Vistos por último' : 'Salvos por último'],
+      ['oldest', rated ? 'Vistos primeiro' : 'Salvos primeiro'],
+      ...(rated ? [['rating', this.tab === 'partner' ? `Nota de ${pn}` : 'Sua nota']] : []),
+      ['vote', 'Nota do TMDB'],
+      ['short', 'Mais curtos'], ['long', 'Mais longos'],
+      ['new', 'Lançamento: mais novos'], ['old', 'Lançamento: mais antigos'],
+      ['az', 'Título (A–Z)'],
+    ];
+  },
+  sorter() {
+    const at = (e) => e.watchedAt || e.addedAt || 0;
+    const m = (e) => e.movie || {};
+    const last = (v, dir) => (v == null || v === 0 ? Infinity : dir * v); // sem dado vai para o fim
+    return {
+      recent: (a, b) => at(b) - at(a),
+      oldest: (a, b) => at(a) - at(b),
+      rating: (a, b) => last(a.rating, -1) - last(b.rating, -1) || at(b) - at(a),
+      vote: (a, b) => last(m(a).vote, -1) - last(m(b).vote, -1),
+      short: (a, b) => last(m(a).runtime, 1) - last(m(b).runtime, 1),
+      long: (a, b) => last(m(a).runtime, -1) - last(m(b).runtime, -1),
+      new: (a, b) => last(m(a).year, -1) - last(m(b).year, -1),
+      old: (a, b) => last(m(a).year, 1) - last(m(b).year, 1),
+      az: (a, b) => String(m(a).title || '').localeCompare(String(m(b).title || ''), 'pt-BR'),
+    }[this.sort] || ((a, b) => at(b) - at(a));
   },
   render() {
     const pn = partnerName().split(/\s+/)[0];
@@ -1696,7 +1787,27 @@ const MyList = {
       <div class="stat"><b>${S.couple ? S.coupleList.size : S.my.watchlist.size}</b><span>${S.couple ? 'na lista do casal' : 'quero ver'}</span></div>`;
 
     const src = { watched: S.my.watched, watchlist: S.my.watchlist, partner: S.their.watched, partnerWl: S.their.watchlist, couple: S.coupleList }[this.tab];
-    const arr = [...src.values()].sort((a, b) => (b.watchedAt || b.addedAt) - (a.watchedAt || a.addedAt));
+    const all = [...src.values()].filter((e) => e.movie);
+    // ordenação: se a escolhida não existe nesta aba (ex.: nota em "Quero ver"), volta para a padrão
+    const sorts = this.sorts();
+    if (!sorts.some(([k]) => k === this.sort)) this.sort = 'recent';
+    $('#list-sort').innerHTML = sorts.map(([k, l]) => `<option value="${k}" ${k === this.sort ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    // gêneros presentes nesta aba, do mais comum ao menos comum
+    const gcount = new Map();
+    all.forEach((e) => (e.movie.genres || []).forEach((g) => gcount.set(g, (gcount.get(g) || 0) + 1)));
+    const genres = [...gcount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'));
+    if (this.genre !== 'all' && !gcount.has(this.genre)) this.genre = 'all';
+    $('#list-genre').innerHTML = `<option value="all">Todos os gêneros</option>`
+      + genres.map(([g, n]) => `<option value="${esc(g)}" ${g === this.genre ? 'selected' : ''}>${esc(g)} (${n})</option>`).join('');
+    $('#list-filter').hidden = !all.length;
+    const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = norm(this.q);
+    const arr = all
+      .filter((e) => this.genre === 'all' || (e.movie.genres || []).includes(this.genre))
+      .filter((e) => !q || [e.movie.title, e.movie.original, e.movie.director, e.review].some((t) => norm(t).includes(q)))
+      .sort(this.sorter());
+    const filtered = arr.length !== all.length;
+    $('#list-count').textContent = filtered ? `${arr.length} de ${all.length} filmes` : '';
     const theirs = this.tab === 'partner' || this.tab === 'partnerWl';
     const html = arr.map((e) => {
       const mv = reg(e.movie);
@@ -1740,7 +1851,11 @@ const MyList = {
       partnerWl: `${esc(partnerName())} ainda não salvou nada em “Quero ver”.`,
       couple: 'A lista do casal está vazia. Use o coração nos detalhes de um filme.',
     }[this.tab];
-    $('#list-items').innerHTML = html || `<div class="empty"><p>${empty}</p><p class="muted">Explore o catálogo e marque o que já viu.</p></div>`;
+    $('#list-items').innerHTML = html || (all.length
+      ? `<div class="empty"><p>Nenhum filme com esse filtro.</p><button class="btn btn--sm" id="list-reset" type="button">Limpar filtros</button></div>`
+      : `<div class="empty"><p>${empty}</p><p class="muted">Explore o catálogo e marque o que já viu.</p></div>`);
+    const rs = $('#list-reset');
+    if (rs) rs.onclick = () => { this.q = ''; this.genre = 'all'; $('#list-search').value = ''; $('#list-search-clear').hidden = true; this.render(); };
     icons(); syncActionStates();
   },
 };
@@ -2060,7 +2175,10 @@ function playlistPanelHTML() {
     <p class="muted small">Com a playlist, o botão <b>“Assistir agora”</b> leva direto ao <b>link do filme</b>, numa nova aba. A lista fica salva na sua conta, só para você (nem o seu par vê), e aparece sozinha nos seus outros aparelhos.</p>
     ${m ? `<p class="pl__status"><b>${m.count.toLocaleString('pt-BR')}</b> filmes · importada ${fmtAgo(m.importedAt)} · ${Playlist.syncedAt ? 'sincronizada na sua conta' : 'só neste aparelho'}</p>` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
     <div class="pl__link">
-      <input id="pl-url" type="url" inputmode="url" autocomplete="off" placeholder="Link da playlist (http://…)" value="${esc(Playlist.url || '')}">
+      <span class="pl__mask">
+        <input id="pl-url" type="${Playlist.url ? 'password' : 'url'}" inputmode="url" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="Link da playlist (http://…)" value="${esc(Playlist.url || '')}">
+        ${Playlist.url ? '<button class="pl__eye" id="pl-url-eye" type="button" aria-label="Mostrar o link" aria-pressed="false"><i data-lucide="eye"></i></button>' : ''}
+      </span>
       <button class="btn btn--sm ${m ? '' : 'btn--primary'}" id="pl-url-go" type="button"><i data-lucide="link"></i><span>${m ? 'Atualizar' : 'Importar link'}</span></button>
     </div>
     <div class="pl__help" id="pl-help" hidden></div>
@@ -2110,6 +2228,14 @@ function bindPlaylistPanel() {
     try { await done(await Playlist.importText(text, source)); } catch (err) { toast(esc(err.message || 'Não consegui ler a playlist')); }
   };
   bindBookmarklet(panel);
+  const eye = $('#pl-url-eye');
+  if (eye) eye.onclick = () => {
+    const inp = $('#pl-url'), show = inp.type === 'password';
+    inp.type = show ? 'url' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.setAttribute('aria-label', show ? 'Esconder o link' : 'Mostrar o link');
+    eye.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}"></i>`; icons();
+  };
   const go = $('#pl-url-go');
   if (go) go.onclick = async () => {
     const url = $('#pl-url').value.trim();
@@ -2271,6 +2397,10 @@ function pop(e, el, opts) {
 }
 
 async function onClick(e) {
+  const person = e.target.closest('[data-person]');
+  if (person) { Filmo.open(person.dataset.person, person.dataset.role, person.textContent); return; }
+  const fback = e.target.closest('[data-filmo-back]');
+  if (fback) { Details.open(fback.dataset.filmoBack); return; }
   if (await Invites.handle(e)) return;
   if (await Match.handle(e)) return;
   if (await Agenda.handle(e)) return;
