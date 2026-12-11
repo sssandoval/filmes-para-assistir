@@ -771,8 +771,16 @@ function tvProgressHTML(mv) {
   const p = S.tv.my.progress.get(mv.id);
   const tp = S.couple ? S.tv.their.progress.get(mv.id) : null;
   const done = S.tv.my.watched.has(mv.id);
-  const sh = Playlist.findShow(mv);
-  const url = p && sh ? Playlist.episodeUrl(sh, p.season, p.episode) : null;
+  let sh = Playlist.findShow(mv);
+  const inPl = !!sh || Playlist.hasShow(mv);
+  if (!sh && inPl) {
+    // baixa os episódios (API) e redesenha o bloco quando chegarem
+    Playlist.ensureShow(mv).then((x) => { if (x) refreshDetailsPlay(); }).catch((err) => {
+      const el = $('#sheet-content [data-tvprog] .tvprog__from'); if (el) el.textContent = err.message;
+    });
+    sh = { eps: [], pending: true };
+  }
+  const url = p && sh && !sh.pending ? Playlist.episodeUrl(sh, p.season, p.episode) : null;
   const pn = partnerName().split(/\s+/)[0];
   const ep = (x) => `T${x.season} · E${x.episode}`;
   const nEps = sh ? sh.eps.length : 0;
@@ -785,7 +793,8 @@ function tvProgressHTML(mv) {
       ${!p && sh ? `<button class="btn btn--primary btn--watchnow" data-action="episodes" type="button"><i data-lucide="play"></i><span>Assistir</span></button>` : ''}
       <button class="btn" data-action="episodes" type="button"><i data-lucide="list-video"></i><span>${p || sh ? 'Temporadas e episódios' : 'Marcar onde parei'}</span></button>
     </div>
-    ${sh ? `<p class="tvprog__from">${nEps} episódio${nEps === 1 ? '' : 's'} na sua playlist</p>`
+    ${sh && sh.pending ? '<p class="tvprog__from"><span class="spinner"></span>Buscando os episódios na sua playlist…</p>'
+      : sh ? `<p class="tvprog__from">${nEps} episódio${nEps === 1 ? '' : 's'} na sua playlist</p>`
       : Playlist.entries.length || Playlist.series.length ? '<p class="tvprog__from">Essa série não está na sua playlist — dá para marcar onde parou mesmo assim.</p>' : ''}
     ${!sh && Playlist.site ? '<button class="btn btn--link" data-action="site" type="button">Assistir no meu site</button>' : ''}
     ${tp ? `<p class="tvprog__partner">${esc(pn)} parou em <b>${ep(tp)}</b>${tp.epName ? ` — ${esc(tp.epName)}` : ''}</p>` : ''}
@@ -909,6 +918,12 @@ const Episodes = {
     if (tk !== this.tk || !this.isOpen) return;
     Details.current = null;
     this.show = show;
+    this.loadErr = '';
+    if (!Playlist.findShow(show) && Playlist.hasShow(show)) {
+      const msg = $('#sheet-content .eps .muted'); if (msg) msg.innerHTML = '<span class="spinner"></span>Buscando os episódios na sua playlist…';
+      try { await Playlist.ensureShow(show); } catch (err) { if (tk === this.tk) this.loadErr = err.message || 'Não consegui buscar os episódios na playlist.'; }
+      if (tk !== this.tk || !this.isOpen) return;
+    }
     const seasons = show.seasons || [];
     const p = S.tv.my.progress.get(id);
     const first = seasons.find((x) => x.n > 0) || seasons[0];
@@ -922,7 +937,8 @@ const Episodes = {
       <button class="btn btn--link filmo__back" type="button" data-eps-back><i data-lucide="arrow-left"></i><span>${esc(show.title)}</span></button>
       <p class="kicker">Temporadas e episódios</p>
       <h2 class="invite__title">${esc(show.title)}</h2>
-      ${show.seasons ? `<p class="eps__sub">${show.nSeasons || show.seasons.filter((x) => x.n > 0).length} temporada${(show.nSeasons || 0) === 1 ? '' : 's'} · ${sh ? `${n} episódio${n === 1 ? '' : 's'} na sua playlist — toque para assistir` : 'fora da sua playlist — toque num episódio para marcar onde parou'}</p>` : ''}
+      ${show.seasons ? `<p class="eps__sub">${show.nSeasons || show.seasons.filter((x) => x.n > 0).length} temporada${(show.nSeasons || 0) === 1 ? '' : 's'} · ${sh ? `${n} episódio${n === 1 ? '' : 's'} na sua playlist — toque para assistir` : this.loadErr ? 'toque num episódio para marcar onde parou' : 'fora da sua playlist — toque num episódio para marcar onde parou'}</p>` : ''}
+      ${!sh && this.loadErr ? `<p class="pl__hint"><b>A série está na sua playlist, mas não consegui buscar os episódios.</b> ${esc(this.loadErr)}</p>` : ''}
     </div>`;
   },
   renderShell() {
@@ -2429,7 +2445,7 @@ const Recap = {
    ========================================================================= */
 /* ---------- playlist pessoal: "Assistir agora" ---------- */
 function addPlayButtons(root = document) {
-  const hasList = Playlist.entries.length > 0 || Playlist.series.length > 0, hasSite = !!Playlist.site;
+  const hasList = Playlist.entries.length > 0 || Playlist.series.length > 0 || Playlist.apiSeries.length > 0, hasSite = !!Playlist.site;
   if (!hasList && !hasSite) return;
   let added = false;
   $$('.actions', root).forEach((box) => {
@@ -2439,7 +2455,7 @@ function addPlayButtons(root = document) {
     const mv = registry.get(host.dataset.id); if (!mv) return;
     const tv = isTV(mv.id);
     if (tv && box.closest('.details')) return; // nos detalhes da série há o bloco "onde parei"
-    const inList = hasList && (tv ? Playlist.findShow(mv) : Playlist.find(mv));
+    const inList = hasList && (tv ? Playlist.hasShow(mv) : Playlist.find(mv));
     if (!inList && !hasSite) return;
     const label = inList ? (tv ? 'Assistir episódios' : 'Assistir agora') : 'Assistir no meu site';
     const act = inList ? (tv ? 'episodes' : 'play') : 'site';
@@ -2482,7 +2498,7 @@ const PlaylistSync = {
   async push() {
     if (!S.user) return;
     try {
-      if (!Playlist.entries.length && !Playlist.series.length) { await Cloud.clearPlaylistCloud(); await Playlist.setSynced(0); return; }
+      if (!Playlist.entries.length && !Playlist.series.length && !Playlist.apiSeries.length) { await Cloud.clearPlaylistCloud(); await Playlist.setSynced(0); return; }
       await Playlist.setSynced(await Cloud.savePlaylistCloud(Playlist.exportCompact()));
     } catch (e) { console.warn('playlist: não sincronizou', e); toast('A playlist ficou só neste aparelho (não consegui sincronizar com a conta).'); }
   },
@@ -2492,12 +2508,12 @@ const PlaylistSync = {
     this.busy = true;
     try {
       const meta = await Cloud.playlistCloudMeta();
-      if (meta && (meta.parts || meta.sparts) && (meta.updatedAt || 0) > Playlist.syncedAt) {
+      if (meta && (meta.parts || meta.sparts || meta.aparts) && (meta.updatedAt || 0) > Playlist.syncedAt) {
         await Playlist.importCompact(await Cloud.loadPlaylistCloud(meta));
         await Playlist.setSynced(meta.updatedAt);
         addPlayButtons(); if (Details.current) refreshDetailsPlay();
         const panel = $('#pl-panel'); if (panel) { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); }
-      } else if (meta && !meta.parts && !meta.sparts && meta.site && !Playlist.site) {
+      } else if (meta && !meta.parts && !meta.sparts && !meta.aparts && meta.site && !Playlist.site) {
         await Playlist.setSite(meta.site); addPlayButtons();
       }
     } catch (e) { console.warn('playlist: não baixou da conta', e); }
@@ -2513,7 +2529,7 @@ function bookmarkletCode(url) {
   const code = `(function(){var P=${JSON.stringify(url)},S=${JSON.stringify(site)},o=new URL(P).origin;`
     + `if(location.origin!==o){alert('Abra '+o+' nesta aba (qualquer página desse endereço) e clique no favorito de novo.');return;}`
     + `var w=window.open(S+'?receber-playlist','_blank');if(!w){alert('Permita pop-ups neste endereço e clique de novo.');return;}`
-    + `var t=null,r=false,f=false,go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t,notes:er},new URL(S).origin);}};`
+    + `var t=null,r=false,f=false,SL=[],go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t,notes:er,seriesList:SL,api:{host:o,user:U,pass:W}},new URL(S).origin);}};`
     + `window.addEventListener('message',function(e){if(e.source===w&&e.data&&e.data.type==='fpa-ready'){r=true;go();}});`
     // 1º a API dos apps (player_api.php: só os filmes, lista leve); se falhar, a playlist completa (get.php)
     + `var q=new URL(P).searchParams,U=q.get('username'),W=q.get('password'),er=[];`
@@ -2531,7 +2547,12 @@ function bookmarkletCode(url) {
     + `if(a.length||!U||P===full)return a;if(x)er.push('séries: a playlist do link não tem episódios');`
     + `return fetch(full,{referrerPolicy:'no-referrer'}).then(function(y){if(!y.ok)throw new Error('playlist completa '+y.status);return y.text();}).then(pick)`
     + `.catch(function(e){er.push('séries: '+e.message);return [];});}).then(function(a){if(!a.length)er.push('séries: nenhum episódio encontrado no servidor');return a.join('\\n');});};`
-    + `api().then(function(x){return ser().then(function(y){return x+(y?'\\n'+y:'');});},function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
+    // lista de séries pela API (uma chamada só); os episódios o site busca quando a série é aberta
+    + `var sl=function(){if(!U||!W)return Promise.resolve([]);return fetch(o+'/player_api.php?username='+encodeURIComponent(U)+'&password='+encodeURIComponent(W)+'&action=get_series',{referrerPolicy:'no-referrer'})`
+    + `.then(function(x){if(!x.ok)throw new Error('API '+x.status);return x.json();}).then(function(a){if(!Array.isArray(a))throw new Error('resposta inesperada');`
+    + `return a.map(function(s){return [String(s.name||''),s.series_id,String(s.releaseDate||s.release_date||s.year||'').slice(0,4)];});})`
+    + `.catch(function(e){er.push('lista de séries: '+e.message);return [];});};`
+    + `api().then(function(x){return Promise.all([ser(),sl()]).then(function(v){SL=v[1];return x+(v[0]?'\\n'+v[0]:'');});},function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
     + `.catch(function(e){er.push(e.message);alert('Não consegui ler a playlist ('+er.join(' / ')+'). Se o servidor recusou (403), ele pode estar bloqueando o acesso pelo navegador.');});})();`;
   return 'javascript:' + encodeURIComponent(code);
 }
@@ -2562,7 +2583,9 @@ const PlaylistReceive = {
       if (!(await confirmBox({ title: 'Importar a playlist?', text: `Recebida de <b>${esc(host)}</b>. Ela substitui a playlist atual e fica salva na sua conta.`, ok: 'Importar' }))) { this.done = false; return; }
       try {
         const notes = Array.isArray(d.notes) ? d.notes.slice(0, 6).map((x) => String(x).slice(0, 120)).join(' · ') : '';
-        await Playlist.importText(d.text, host, notes);
+        const seriesList = Array.isArray(d.seriesList) ? d.seriesList.filter((x) => Array.isArray(x) && x.length >= 2) : [];
+        const api = d.api && typeof d.api.host === 'string' && d.api.host === e.origin ? d.api : null;
+        await Playlist.importText(d.text, host, seriesList.length ? '' : notes, { seriesList, api });
         await Playlist.setSynced(0);
         toast(`Playlist importada: ${plSummary(Playlist.meta)} — sincronizando com a sua conta…`);
         $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons();
@@ -2595,8 +2618,9 @@ function plSummary(m) {
   if (!m) return '';
   const f = (n) => (n || 0).toLocaleString('pt-BR');
   const films = `<b>${f(m.count)}</b> filme${m.count === 1 ? '' : 's'}`;
-  if (!m.shows) return films;
-  return `${films} · <b>${f(m.shows)}</b> série${m.shows === 1 ? '' : 's'} (${f(m.episodes)} episódios)`;
+  const shows = (m.shows || 0) + (m.apiShows || 0);
+  if (!shows) return films;
+  return `${films} · <b>${f(shows)}</b> série${shows === 1 ? '' : 's'}${m.shows ? ` (${f(m.episodes)} episódios)` : ''}`;
 }
 function playlistPanelHTML() {
   const m = Playlist.meta, c = Playlist.creds || {};
@@ -2604,7 +2628,7 @@ function playlistPanelHTML() {
     <h3 class="invite__title">Sua <em>playlist</em></h3>
     <p class="muted small">Com a playlist, o botão <b>“Assistir agora”</b> leva direto ao <b>link do filme</b> — ou do <b>episódio</b>, nas séries —, numa nova aba. A lista fica salva na sua conta, só para você (nem o seu par vê), e aparece sozinha nos seus outros aparelhos.</p>
     ${m ? `<p class="pl__status">${plSummary(m)} · importada ${fmtAgo(m.importedAt)} · ${Playlist.syncedAt ? 'sincronizada na sua conta' : 'só neste aparelho'}</p>
-      ${!m.shows ? `<p class="pl__hint">${seriesHint(m)}</p>` : ''}` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
+      ${!m.shows && !m.apiShows ? `<p class="pl__hint">${seriesHint(m)}</p>` : ''}` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
     <div class="pl__link">
       <span class="pl__mask">
         <input id="pl-url" type="${Playlist.url ? 'password' : 'url'}" inputmode="url" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="Link da playlist (http://…)" value="${esc(Playlist.url || '')}">

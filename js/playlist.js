@@ -139,6 +139,11 @@ export const Playlist = {
   index: new Map(),
   series: [],          // [{ n, t, y, eps: [[temporada, episódio, link]] }]
   sindex: new Map(),
+  // séries pela API do servidor (quando a playlist completa é bloqueada): só a lista; episódios sob demanda
+  apiSeries: [],       // [{ n, t, y, sid }]
+  aindex: new Map(),
+  api: null,           // { host, user, pass }
+  epCache: new Map(),  // sid -> [[temporada, episódio, link]]
   meta: null,   // { count, importedAt, source }
   creds: null,  // { user, pass }
   ready: false,
@@ -147,6 +152,10 @@ export const Playlist = {
     try {
       const data = await idbGet('playlist');
       this.setSeries((await idbGet('series')) || []);
+      this.setApiSeries((await idbGet('apiSeries')) || []);
+      this.api = (await idbGet('api')) || null;
+      const ec = (await idbGet('epcache')) || {};
+      this.epCache = new Map(Object.entries(ec));
       this.creds = (await idbGet('creds')) || null;
       this.url = (await idbGet('url')) || '';
       this.syncedAt = (await idbGet('synced')) || 0;
@@ -174,28 +183,54 @@ export const Playlist = {
       this.sindex.get(sh.n).push(sh);
     }
   },
+  setApiSeries(list) {
+    this.apiSeries = list || [];
+    this.aindex = new Map();
+    for (const sh of this.apiSeries) {
+      if (!this.aindex.has(sh.n)) this.aindex.set(sh.n, []);
+      this.aindex.get(sh.n).push(sh);
+    }
+  },
+  /** lista vinda da API: [[nome, id da série, ano]] */
+  apiListFrom(rows) {
+    return (rows || []).map((r) => {
+      const { title, year } = cleanRaw(r[0]);
+      const y = +String(r[2] || '').slice(0, 4) || year || null;
+      return { n: normTitle(title), t: title.trim() || String(r[0]), y, sid: String(r[1]) };
+    }).filter((x) => x.n.length >= 2 && /^\d+$/.test(x.sid));
+  },
   /** quantos episódios há na playlist */
   episodeCount() { return this.series.reduce((s, sh) => s + sh.eps.length, 0); },
 
   /** importa o texto de um .m3u; devolve quantos filmes entraram (séries ficam em meta.shows / meta.episodes) */
-  async importText(text, source = 'arquivo', note = '') {
+  async importText(text, source = 'arquivo', note = '', opts = {}) {
     const { movies: entries, series, diag } = parseAll(text);
-    if (!entries.length && !series.length) throw new Error('Não encontrei filmes nem séries nessa playlist. Confira se é um arquivo .m3u com filmes ou séries (VOD).');
+    const apiSeries = this.apiListFrom(opts.seriesList);
+    if (!entries.length && !series.length && !apiSeries.length) throw new Error('Não encontrei filmes nem séries nessa playlist. Confira se é um arquivo .m3u com filmes ou séries (VOD).');
     const episodes = series.reduce((s, sh) => s + sh.eps.length, 0);
     const meta = {
       count: entries.length, shows: series.length, episodes, importedAt: Date.now(), source,
       seriesLinks: diag.seriesLinks, unparsed: diag.unparsed, note: String(note || '').slice(0, 300),
+      apiShows: apiSeries.length,
     };
     await idbSet('playlist', { entries, meta });
     await idbSet('series', series);
+    await idbSet('apiSeries', apiSeries);
     this.set(entries, meta);
     this.setSeries(series);
+    this.setApiSeries(apiSeries);
+    if (opts.api && opts.api.host) { this.api = { host: String(opts.api.host), user: String(opts.api.user || ''), pass: String(opts.api.pass || '') }; await idbSet('api', this.api); }
+    this.epCache = new Map(); await idbSet('epcache', undefined);
     return entries.length;
   },
 
   async clear() {
     await idbSet('playlist', undefined);
     await idbSet('series', undefined);
+    await idbSet('apiSeries', undefined);
+    await idbSet('api', undefined);
+    await idbSet('epcache', undefined);
+    this.setApiSeries([]); this.api = null; this.epCache = new Map();
     await idbSet('creds', undefined);
     await idbSet('url', undefined);
     this.creds = null; this.url = null;
@@ -249,19 +284,24 @@ export const Playlist = {
     }
     const sbase = [...sc.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
     const srows = this.series.map((sh) => [sh.t, sh.y || 0, sh.eps.map(([se, e, u]) => (sbase && u.startsWith(sbase) ? [se, e, u.slice(sbase.length)] : [se, e, u, 1]))]);
-    return { base, json: JSON.stringify(rows), sbase, sjson: srows.length ? JSON.stringify(srows) : '', meta: this.meta, creds: this.creds, site: this.site || '' };
+    const ajson = this.apiSeries.length ? JSON.stringify(this.apiSeries.map((x) => [x.t, x.sid, x.y || 0])) : '';
+    return { base, json: JSON.stringify(rows), sbase, sjson: srows.length ? JSON.stringify(srows) : '', ajson, api: this.api, meta: this.meta, creds: this.creds, site: this.site || '' };
   },
-  async importCompact({ base, json, sbase, sjson, meta, creds, site }) {
+  async importCompact({ base, json, sbase, sjson, ajson, api, meta, creds, site }) {
     const rows = JSON.parse(json || '[]');
     // guarda o nome original; a chave de busca é refeita aqui
     const entries = rows.map((r) => ({ n: normTitle(cleanRaw(r[0]).title), y: r[1] || null, u: r[3] ? r[2] : base + r[2], t: r[0] }));
     const series = sjson ? JSON.parse(sjson).map(([t, y, eps]) => ({
       n: normTitle(t), t, y: y || null, eps: eps.map((r) => [r[0], r[1], r[3] ? r[2] : (sbase || '') + r[2]]),
     })) : [];
+    const apiSeries = ajson ? this.apiListFrom(JSON.parse(ajson)) : [];
     await idbSet('playlist', { entries, meta });
     await idbSet('series', series);
+    await idbSet('apiSeries', apiSeries);
     this.set(entries, meta);
     this.setSeries(series);
+    this.setApiSeries(apiSeries);
+    if (api && api.host) { this.api = api; await idbSet('api', api); }
     this.creds = creds || null; await idbSet('creds', this.creds || undefined);
     if (site && !this.site) await this.setSite(site);
   },
@@ -305,11 +345,72 @@ export const Playlist = {
 
   /** acha a série na playlist pelo nome (pt-BR ou original) e ano de estreia (±1) */
   findShow(show) {
-    if (!show || !this.series.length) return null;
+    const m = this.matchShow(show, this.sindex, true);
+    if (m) return m;
+    const a = this.matchShow(show, this.aindex, false);
+    if (a && this.epCache.has(a.sid)) return { ...a, eps: this.epCache.get(a.sid) };
+    return null;
+  },
+  /** a série está na playlist? (sem precisar dos episódios) */
+  hasShow(show) { return !!(this.matchShow(show, this.sindex, true) || this.matchShow(show, this.aindex, false)); },
+  /** garante os episódios: da playlist completa, ou baixa pela API (função /api/xtream) */
+  async ensureShow(show) {
+    const m = this.findShow(show);
+    if (m) return m;
+    const a = this.matchShow(show, this.aindex, false);
+    if (!a) return null;
+    const f = (this.failed || (this.failed = new Map())).get(a.sid);
+    if (f && Date.now() - f.at < 60000) throw f.err; // não martela o servidor a cada redesenho
+    try { await this.loadApiEpisodes(a.sid); } catch (err) { this.failed.set(a.sid, { at: Date.now(), err }); throw err; }
+    return this.findShow(show);
+  },
+  apiCreds() {
+    let host = this.api && this.api.host, user = this.api && this.api.user, pass = this.api && this.api.pass;
+    try {
+      const u = new URL(this.url || '');
+      host = host || u.origin;
+      user = user || u.searchParams.get('username');
+      pass = pass || u.searchParams.get('password');
+    } catch { /* sem link */ }
+    if (this.creds && this.creds.user && this.creds.pass) { user = this.creds.user; pass = this.creds.pass; }
+    return host && user && pass ? { host, user, pass } : null;
+  },
+  async loadApiEpisodes(sid) {
+    const a = this.apiCreds();
+    if (!a) throw new Error('Faltam os dados de acesso da playlist. Importe de novo pelo botão de favoritos.');
+    const qs = new URLSearchParams({ host: a.host, u: a.user, p: a.pass, action: 'get_series_info', series_id: sid });
+    let r;
+    try { r = await fetch('api/xtream?' + qs, { cache: 'no-store' }); } catch { throw new Error('Sem conexão para buscar os episódios.'); }
+    if (r.status === 404) throw new Error('A busca de episódios ainda não está no ar (a função /api/xtream precisa estar publicada na Vercel).');
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error((j && j.error) || `Não consegui buscar os episódios (${r.status}).`);
+    const eps = [];
+    const E = (j && j.episodes) || {};
+    const groups = Array.isArray(E) ? [E.flat()] : Object.keys(E).map((k) => (E[k] || []).map((ep) => ({ season: k, ...ep })));
+    groups.forEach((list) => list.forEach((ep) => {
+      const s = +ep.season, e = +ep.episode_num;
+      if (!Number.isFinite(s) || !e || !ep.id) return;
+      eps.push([s, e, `${a.host}/series/${encodeURIComponent(a.user)}/${encodeURIComponent(a.pass)}/${ep.id}.${ep.container_extension || 'mp4'}`]);
+    }));
+    eps.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    this.epCache.set(String(sid), eps);
+    // guarda as últimas séries abertas para funcionar mais rápido (e sem rede para escolher)
+    const keep = [...this.epCache.entries()].slice(-150);
+    this.epCache = new Map(keep);
+    idbSet('epcache', Object.fromEntries(keep)).catch(() => {});
+    return eps;
+  },
+  matchShow(show, index, mergeAll) {
+    if (!show || !index.size) return null;
     const keys = [...new Set([normTitle(show.title), normTitle(show.original)].filter(Boolean))];
     let cands = [];
-    keys.forEach((k) => { if (this.sindex.has(k)) cands = cands.concat(this.sindex.get(k)); });
+    keys.forEach((k) => { if (index.has(k)) cands = cands.concat(index.get(k)); });
     if (!cands.length) return null;
+    if (!mergeAll) {
+      const y = show.year ? +show.year : null;
+      if (!y) return cands[0];
+      return cands.find((c) => c.y && Math.abs(c.y - y) <= 1) || cands.find((c) => !c.y) || null;
+    }
     const y = show.year ? +show.year : null;
     const pick = (list) => list.slice().sort((a, b) => b.eps.length - a.eps.length)[0];
     if (y) {

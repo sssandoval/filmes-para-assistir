@@ -332,7 +332,9 @@ export async function savePlaylistCloud(pack) {
   const prevParts = prev && prev.exists() ? prev.data().parts || 0 : 0;
   const prevSParts = prev && prev.exists() ? prev.data().sparts || 0 : 0;
   const split = (txt) => { const out = []; for (let i = 0; i < (txt || '').length; i += PART) out.push(txt.slice(i, i + PART)); return out; };
-  const parts = split(pack.json), sparts = split(pack.sjson);
+  const prevAParts = prev && prev.exists() ? prev.data().aparts || 0 : 0;
+  const parts = split(pack.json), sparts = split(pack.sjson), aparts = split(pack.ajson);
+  for (let i = 0; i < aparts.length; i++) await setDoc(doc(plCol(), `a${i}`), { d: aparts[i] });
   for (let i = 0; i < parts.length; i++) await setDoc(doc(plCol(), `c${i}`), { d: parts[i] });
   for (let i = 0; i < sparts.length; i++) await setDoc(doc(plCol(), `s${i}`), { d: sparts[i] });
   const updatedAt = Date.now();
@@ -341,11 +343,13 @@ export async function savePlaylistCloud(pack) {
     base: pack.base || '', parts: parts.length, count: m.count || 0,
     sbase: pack.sbase || '', sparts: sparts.length, shows: m.shows || 0, episodes: m.episodes || 0,
     seriesLinks: m.seriesLinks || 0, unparsed: m.unparsed || [], note: m.note || '',
+    aparts: aparts.length, apiShows: m.apiShows || 0, api: pack.api || null,
     importedAt: m.importedAt || Date.now(), source: m.source || '',
     creds: pack.creds || null, site: pack.site || '', updatedAt,
   });
   for (let i = parts.length; i < prevParts; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
   for (let i = sparts.length; i < prevSParts; i++) await deleteDoc(doc(plCol(), `s${i}`)).catch(() => {});
+  for (let i = aparts.length; i < prevAParts; i++) await deleteDoc(doc(plCol(), `a${i}`)).catch(() => {});
   return updatedAt;
 }
 export async function playlistCloudMeta() {
@@ -355,12 +359,12 @@ export async function playlistCloudMeta() {
 export async function loadPlaylistCloud(meta) {
   const load = (prefix, n) => Promise.all(Array.from({ length: n || 0 }, (_, i) => getDoc(doc(plCol(), `${prefix}${i}`))))
     .then((list) => list.map((p) => (p.exists() ? p.data().d : '')).join(''));
-  const [json, sjson] = await Promise.all([load('c', meta.parts), load('s', meta.sparts)]);
+  const [json, sjson, ajson] = await Promise.all([load('c', meta.parts), load('s', meta.sparts), load('a', meta.aparts)]);
   return {
-    base: meta.base, json, sbase: meta.sbase || '', sjson,
+    base: meta.base, json, sbase: meta.sbase || '', sjson, ajson, api: meta.api || null,
     meta: {
       count: meta.count, shows: meta.shows || 0, episodes: meta.episodes || 0, importedAt: meta.importedAt, source: meta.source,
-      seriesLinks: meta.seriesLinks || 0, unparsed: meta.unparsed || [], note: meta.note || '',
+      seriesLinks: meta.seriesLinks || 0, unparsed: meta.unparsed || [], note: meta.note || '', apiShows: meta.apiShows || 0,
     },
     creds: meta.creds || null, site: meta.site || '',
   };
@@ -369,6 +373,8 @@ export async function clearPlaylistCloud() {
   const m = await getDoc(doc(plCol(), 'meta')).catch(() => null);
   const n = m && m.exists() ? m.data().parts || 0 : 0;
   const ns = m && m.exists() ? m.data().sparts || 0 : 0;
+  const na = m && m.exists() ? m.data().aparts || 0 : 0;
+  for (let i = 0; i < na; i++) await deleteDoc(doc(plCol(), `a${i}`)).catch(() => {});
   for (let i = 0; i < n; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
   for (let i = 0; i < ns; i++) await deleteDoc(doc(plCol(), `s${i}`)).catch(() => {});
   await deleteDoc(doc(plCol(), 'meta')).catch(() => {});

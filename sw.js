@@ -1,7 +1,7 @@
 /* Filmes para Assistir — Service Worker
    App shell em cache (abre offline). Código do app: rede primeiro (atualiza
    sozinho a cada deploy). Pôsteres e bibliotecas: cache. APIs: sempre rede. */
-const VERSION = 'filmes-v32';
+const VERSION = 'filmes-v33';
 const SHELL = [
   './', './index.html', './style.css', './animations.js', './config.js',
   './js/app.js', './js/cloud.js', './js/tmdb.js', './js/merge.js', './js/recap.js', './js/achievements.js', './js/playlist.js',
@@ -29,6 +29,9 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (isApi(url) && !/fonts\.googleapis/.test(url.hostname)) return;
+
+  // função de episódios (leva usuário e senha da playlist): nunca guarda em cache
+  if (url.origin === self.location.origin && url.pathname.includes('/api/')) return;
 
   // código do próprio site: rede primeiro, cache se offline
   if (url.origin === self.location.origin) {
