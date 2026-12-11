@@ -676,6 +676,95 @@ const Details = {
 };
 
 /* =========================================================================
+   DROPDOWN — menu de opções no estilo do site (no lugar do <select> nativo)
+   ========================================================================= */
+const openDropdowns = new Set();
+document.addEventListener('pointerdown', (e) => { openDropdowns.forEach((d) => { if (!d.root.contains(e.target)) d.close(); }); });
+
+class Dropdown {
+  /** opções: [{ value, label, count?, group? }] */
+  constructor(root, { icon, label, onChange }) {
+    Object.assign(this, { root, icon, label, onChange, options: [], value: null });
+    root.innerHTML = `<button class="dd__btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+        <i data-lucide="${icon}"></i><span class="dd__txt"><span class="dd__kick">${esc(label)}</span><span class="dd__val"></span></span><i data-lucide="chevron-down" class="dd__chev"></i>
+      </button>
+      <div class="dd__menu" role="listbox" aria-label="${esc(label)}" tabindex="-1"></div>`;
+    this.btn = $('.dd__btn', root); this.menu = $('.dd__menu', root);
+    this.btn.addEventListener('click', () => (this.isOpen ? this.close() : this.open()));
+    this.btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.open(); }
+    });
+    this.menu.addEventListener('click', (e) => {
+      const o = e.target.closest('.dd__opt'); if (!o) return;
+      this.pick(o.dataset.v);
+    });
+    this.menu.addEventListener('keydown', (e) => this.key(e));
+  }
+  get isOpen() { return this.root.classList.contains('is-open'); }
+  set(options, value) {
+    this.options = options; this.value = value;
+    const cur = options.find((o) => o.value === value) || options[0];
+    $('.dd__val', this.root).textContent = cur ? cur.label : '';
+    this.btn.classList.toggle('is-set', !!cur && cur !== options[0]);
+    let lastGroup = null, i = 0;
+    this.menu.innerHTML = options.map((o) => {
+      const head = o.group && o.group !== lastGroup ? `<p class="dd__group">${esc(o.group)}</p>` : '';
+      lastGroup = o.group || lastGroup;
+      const on = o.value === value;
+      return `${head}<button class="dd__opt ${on ? 'is-on' : ''}" type="button" role="option" aria-selected="${on}" data-v="${esc(o.value)}" style="--i:${i++}" tabindex="-1">
+        <span class="dd__label">${esc(o.label)}</span>
+        ${o.count != null ? `<span class="dd__count">${o.count}</span>` : ''}
+        <i data-lucide="check" class="dd__check"></i>
+      </button>`;
+    }).join('');
+    icons();
+  }
+  open() {
+    openDropdowns.forEach((d) => d !== this && d.close());
+    this.root.classList.add('is-open'); this.btn.setAttribute('aria-expanded', 'true');
+    openDropdowns.add(this);
+    const on = $('.dd__opt.is-on', this.menu) || $('.dd__opt', this.menu);
+    if (on) { on.focus({ preventScroll: true }); this.menu.scrollTop = Math.max(0, on.offsetTop - this.menu.clientHeight / 2); }
+    // se o menu passar da tela (ou ficar atrás da barra de baixo), rola a página até ele aparecer inteiro
+    // se não der para rolar o bastante (lista curta), o menu encolhe e rola por dentro
+    this.menu.style.maxHeight = '';
+    requestAnimationFrame(() => {
+      const r = this.menu.getBoundingClientRect();
+      const bnav = $('.bnav'), bottom = bnav && bnav.offsetParent ? bnav.getBoundingClientRect().top : window.innerHeight;
+      const over = r.bottom + 12 - bottom;
+      if (over <= 0) return;
+      const canScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight - window.scrollY);
+      const by = Math.min(over, canScroll);
+      if (by > 0) window.scrollBy({ top: by, behavior: FXE().FX.reduced ? 'auto' : 'smooth' });
+      if (over > by) this.menu.style.maxHeight = Math.max(170, r.height - (over - by)) + 'px';
+    });
+  }
+  close(focusBtn) {
+    if (!this.isOpen) return;
+    this.root.classList.remove('is-open'); this.btn.setAttribute('aria-expanded', 'false');
+    openDropdowns.delete(this);
+    if (focusBtn) this.btn.focus({ preventScroll: true });
+  }
+  pick(v) {
+    this.close(true);
+    if (v === this.value) return;
+    this.value = v;
+    this.onChange(v);
+  }
+  key(e) {
+    const opts = $$('.dd__opt', this.menu), i = opts.indexOf(document.activeElement);
+    const go = (n) => { const o = opts[(n + opts.length) % opts.length]; if (o) { o.focus(); o.scrollIntoView({ block: 'nearest' }); } };
+    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); go(i - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0); }
+    else if (e.key === 'End') { e.preventDefault(); go(opts.length - 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); this.close(true); }
+    else if (e.key === 'Tab') this.close();
+    else if (e.key === 'Enter' || e.key === ' ') { if (i >= 0) { e.preventDefault(); this.pick(opts[i].dataset.v); } }
+  }
+}
+
+/* =========================================================================
    FILMOGRAFIA — toque no nome do diretor ou de um ator nos detalhes
    ========================================================================= */
 function personLink(id, name, role) {
@@ -1734,21 +1823,22 @@ const MyList = {
     const run = debounce(() => this.render(), 180);
     search.addEventListener('input', () => { this.q = search.value.trim(); $('#list-search-clear').hidden = !search.value; run(); });
     $('#list-search-clear').addEventListener('click', () => { search.value = ''; this.q = ''; $('#list-search-clear').hidden = true; this.render(); search.focus(); });
-    $('#list-sort').addEventListener('change', (e) => { this.sort = e.target.value; this.render(); });
-    $('#list-genre').addEventListener('change', (e) => { this.genre = e.target.value; this.render(); });
+    this.sortDD = new Dropdown($('#list-sort'), { icon: 'arrow-down-up', label: 'Ordenar', onChange: (v) => { this.sort = v; this.render(); } });
+    this.genreDD = new Dropdown($('#list-genre'), { icon: 'tag', label: 'Gênero', onChange: (v) => { this.genre = v; this.render(); } });
   },
   /** opções de ordenação da aba atual (nota pessoal só existe nos vistos) */
   sorts() {
     const rated = this.tab === 'watched' || this.tab === 'partner';
     const pn = partnerName().split(/\s+/)[0];
+    const when = rated ? 'Quando viu' : 'Quando salvou';
     return [
-      ['recent', rated ? 'Vistos por último' : 'Salvos por último'],
-      ['oldest', rated ? 'Vistos primeiro' : 'Salvos primeiro'],
-      ...(rated ? [['rating', this.tab === 'partner' ? `Nota de ${pn}` : 'Sua nota']] : []),
-      ['vote', 'Nota do TMDB'],
-      ['short', 'Mais curtos'], ['long', 'Mais longos'],
-      ['new', 'Lançamento: mais novos'], ['old', 'Lançamento: mais antigos'],
-      ['az', 'Título (A–Z)'],
+      ['recent', rated ? 'Vistos por último' : 'Salvos por último', when],
+      ['oldest', rated ? 'Vistos primeiro' : 'Salvos primeiro', when],
+      ...(rated ? [['rating', this.tab === 'partner' ? `Nota de ${pn}` : 'Sua nota', 'Notas']] : []),
+      ['vote', 'Nota do TMDB', 'Notas'],
+      ['short', 'Mais curtos', 'Duração'], ['long', 'Mais longos', 'Duração'],
+      ['new', 'Mais novos', 'Lançamento'], ['old', 'Mais antigos', 'Lançamento'],
+      ['az', 'Título de A a Z', 'Título'],
     ];
   },
   sorter() {
@@ -1791,14 +1881,13 @@ const MyList = {
     // ordenação: se a escolhida não existe nesta aba (ex.: nota em "Quero ver"), volta para a padrão
     const sorts = this.sorts();
     if (!sorts.some(([k]) => k === this.sort)) this.sort = 'recent';
-    $('#list-sort').innerHTML = sorts.map(([k, l]) => `<option value="${k}" ${k === this.sort ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    this.sortDD.set(sorts.map(([value, label, group]) => ({ value, label, group })), this.sort);
     // gêneros presentes nesta aba, do mais comum ao menos comum
     const gcount = new Map();
     all.forEach((e) => (e.movie.genres || []).forEach((g) => gcount.set(g, (gcount.get(g) || 0) + 1)));
     const genres = [...gcount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR'));
     if (this.genre !== 'all' && !gcount.has(this.genre)) this.genre = 'all';
-    $('#list-genre').innerHTML = `<option value="all">Todos os gêneros</option>`
-      + genres.map(([g, n]) => `<option value="${esc(g)}" ${g === this.genre ? 'selected' : ''}>${esc(g)} (${n})</option>`).join('');
+    this.genreDD.set([{ value: 'all', label: 'Todos', count: all.length }, ...genres.map(([g, n]) => ({ value: g, label: g, count: n }))], this.genre);
     $('#list-filter').hidden = !all.length;
     const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const q = norm(this.q);
@@ -2408,7 +2497,7 @@ async function onClick(e) {
   if (!btn) {
     const big = e.target.closest('.reel__poster, .merge-slot__stage .poster, .w-rec, .poster--details, .poster--result');
     if (big) { pop(e, big, { count: 34, power: 1.1 }); return; }
-    const ctl = e.target.closest('.btn:not([data-own-pop]), .chip-btn, .seg__btn, .topnav__link, .bnav__item, .me-btn');
+    const ctl = e.target.closest('.btn:not([data-own-pop]), .chip-btn, .seg__btn, .topnav__link, .bnav__item, .me-btn, .dd__btn, .dd__opt');
     if (ctl) { pop(e, ctl, { count: 16, power: 0.85 }); return; }
     // toque em qualquer área livre da tela também estoura pipoca
     if (!e.target.closest('input, textarea, select, label, a, .sheet__panel, #stories, .ac__list') && e.clientX) {

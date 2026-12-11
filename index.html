@@ -209,8 +209,8 @@
           <input id="list-search" type="search" autocomplete="off" placeholder="Buscar na lista — título, diretor…">
           <button id="list-search-clear" class="lfilter__clear" type="button" aria-label="Limpar busca" hidden><i data-lucide="x"></i></button>
         </label>
-        <label class="lfilter__sel"><span class="sr-only">Ordenar por</span><i data-lucide="arrow-down-up"></i><select id="list-sort"></select></label>
-        <label class="lfilter__sel"><span class="sr-only">Gênero</span><i data-lucide="tag"></i><select id="list-genre"></select></label>
+        <div class="dd" id="list-sort"></div>
+        <div class="dd dd--right" id="list-genre"></div>
         <p class="lfilter__count" id="list-count" aria-live="polite"></p>
       </div>
       <div class="litems" id="list-items"></div>
