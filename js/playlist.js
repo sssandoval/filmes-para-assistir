@@ -76,6 +76,7 @@ export function parseAll(text) {
   const lines = String(text || '').split(/\r?\n/);
   const out = [];
   const shows = new Map(); // chave "nome|ano" -> { n, t, y, eps: [[temporada, episódio, link]] }
+  const diag = { seriesLinks: 0, unparsed: [] }; // para explicar quando nenhuma série entra
   let info = null;
   for (const raw of lines) {
     const line = raw.trim();
@@ -95,8 +96,9 @@ export function parseAll(text) {
     const isSeries = /\/series\//i.test(url) || /\bS\d{1,2}\s?E\d{1,3}\b/i.test(name) || /s[ée]ries?/i.test(group);
     const isLive = /\/live\//i.test(url) || /\.(ts|m3u8)(\?|$)/i.test(url) && !/\/(movie|series)\//i.test(url);
     if (isSeries && !isLive) {
+      diag.seriesLinks++;
       const ep = parseEpisode(name);
-      if (!ep) continue;
+      if (!ep) { if (diag.unparsed.length < 5) diag.unparsed.push(name.trim().slice(0, 80)); continue; }
       const { title, year } = cleanRaw(ep.show);
       const n = normTitle(title);
       if (n.length < 2) continue;
@@ -116,7 +118,7 @@ export function parseAll(text) {
     out.push({ n, y: year, u: url, t: name.trim() });
   }
   const series = [...shows.values()].map(({ n, t, y, eps }) => ({ n, t, y, eps: eps.sort((a, b) => a[0] - b[0] || a[1] - b[1]) }));
-  return { movies: out, series };
+  return { movies: out, series, diag };
 }
 
 /* ---------- troca de usuário/senha em links no formato /movie/USUÁRIO/SENHA/código.ext ---------- */
@@ -176,11 +178,14 @@ export const Playlist = {
   episodeCount() { return this.series.reduce((s, sh) => s + sh.eps.length, 0); },
 
   /** importa o texto de um .m3u; devolve quantos filmes entraram (séries ficam em meta.shows / meta.episodes) */
-  async importText(text, source = 'arquivo') {
-    const { movies: entries, series } = parseAll(text);
+  async importText(text, source = 'arquivo', note = '') {
+    const { movies: entries, series, diag } = parseAll(text);
     if (!entries.length && !series.length) throw new Error('Não encontrei filmes nem séries nessa playlist. Confira se é um arquivo .m3u com filmes ou séries (VOD).');
     const episodes = series.reduce((s, sh) => s + sh.eps.length, 0);
-    const meta = { count: entries.length, shows: series.length, episodes, importedAt: Date.now(), source };
+    const meta = {
+      count: entries.length, shows: series.length, episodes, importedAt: Date.now(), source,
+      seriesLinks: diag.seriesLinks, unparsed: diag.unparsed, note: String(note || '').slice(0, 300),
+    };
     await idbSet('playlist', { entries, meta });
     await idbSet('series', series);
     this.set(entries, meta);

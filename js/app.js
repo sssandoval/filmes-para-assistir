@@ -2513,7 +2513,7 @@ function bookmarkletCode(url) {
   const code = `(function(){var P=${JSON.stringify(url)},S=${JSON.stringify(site)},o=new URL(P).origin;`
     + `if(location.origin!==o){alert('Abra '+o+' nesta aba (qualquer página desse endereço) e clique no favorito de novo.');return;}`
     + `var w=window.open(S+'?receber-playlist','_blank');if(!w){alert('Permita pop-ups neste endereço e clique de novo.');return;}`
-    + `var t=null,r=false,f=false,go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t},new URL(S).origin);}};`
+    + `var t=null,r=false,f=false,go=function(){if(t&&r&&!f){f=true;w.postMessage({type:'fpa-playlist',text:t,notes:er},new URL(S).origin);}};`
     + `window.addEventListener('message',function(e){if(e.source===w&&e.data&&e.data.type==='fpa-ready'){r=true;go();}});`
     // 1º a API dos apps (player_api.php: só os filmes, lista leve); se falhar, a playlist completa (get.php)
     + `var q=new URL(P).searchParams,U=q.get('username'),W=q.get('password'),er=[];`
@@ -2524,9 +2524,13 @@ function bookmarkletCode(url) {
     + `return '#EXTM3U\\n'+a.map(function(v){var n=String(v.name||'').replace(/["\\r\\n]/g,' ').trim();`
     + `return '#EXTINF:-1 tvg-name="'+n+'" group-title="Filmes",'+n+'\\n'+o+'/movie/'+encodeURIComponent(U)+'/'+encodeURIComponent(W)+'/'+v.stream_id+'.'+(v.container_extension||'mp4');}).join('\\n');});};`
     // séries: os episódios vêm da playlist completa (get.php); só as linhas de /series/ seguem para cá
-    + `var ser=function(){return m3u().then(function(x){var L=x.split(/\\r?\\n/),o2=[],inf=null;for(var i=0;i<L.length;i++){var l=L[i].trim();`
-    + `if(l.indexOf('#EXTINF')===0){inf=l;continue;}if(!l||l.charAt(0)==='#')continue;if(inf&&/\\/series\\//i.test(l))o2.push(inf,l);inf=null;}return o2.join('\\n');})`
-    + `.catch(function(e){er.push('séries: '+e.message);return '';});};`
+    + `var pick=function(x){var L=String(x||'').split(/\\r?\\n/),o2=[],inf=null;for(var i=0;i<L.length;i++){var l=L[i].trim();`
+    + `if(l.indexOf('#EXTINF')===0){inf=l;continue;}if(!l||l.charAt(0)==='#')continue;if(inf&&/\\/series\\//i.test(l))o2.push(inf,l);inf=null;}return o2;};`
+    + `var full=o+'/get.php?username='+encodeURIComponent(U||'')+'&password='+encodeURIComponent(W||'')+'&type=m3u_plus&output=ts';`
+    + `var ser=function(){return m3u().catch(function(e){er.push('séries: playlist do link '+e.message);return '';}).then(function(x){var a=pick(x);`
+    + `if(a.length||!U||P===full)return a;if(x)er.push('séries: a playlist do link não tem episódios');`
+    + `return fetch(full,{referrerPolicy:'no-referrer'}).then(function(y){if(!y.ok)throw new Error('playlist completa '+y.status);return y.text();}).then(pick)`
+    + `.catch(function(e){er.push('séries: '+e.message);return [];});}).then(function(a){if(!a.length)er.push('séries: nenhum episódio encontrado no servidor');return a.join('\\n');});};`
     + `api().then(function(x){return ser().then(function(y){return x+(y?'\\n'+y:'');});},function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
     + `.catch(function(e){er.push(e.message);alert('Não consegui ler a playlist ('+er.join(' / ')+'). Se o servidor recusou (403), ele pode estar bloqueando o acesso pelo navegador.');});})();`;
   return 'javascript:' + encodeURIComponent(code);
@@ -2557,7 +2561,8 @@ const PlaylistReceive = {
       let host = e.origin; try { host = new URL(e.origin).host; } catch { /* ok */ }
       if (!(await confirmBox({ title: 'Importar a playlist?', text: `Recebida de <b>${esc(host)}</b>. Ela substitui a playlist atual e fica salva na sua conta.`, ok: 'Importar' }))) { this.done = false; return; }
       try {
-        await Playlist.importText(d.text, host);
+        const notes = Array.isArray(d.notes) ? d.notes.slice(0, 6).map((x) => String(x).slice(0, 120)).join(' · ') : '';
+        await Playlist.importText(d.text, host, notes);
         await Playlist.setSynced(0);
         toast(`Playlist importada: ${plSummary(Playlist.meta)} — sincronizando com a sua conta…`);
         $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons();
@@ -2576,6 +2581,15 @@ const PlaylistReceive = {
 PlaylistReceive.init();
 
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+/** por que a importação não trouxe séries (para o usuário entender e poder me mandar) */
+function seriesHint(m) {
+  if (m.seriesLinks && m.unparsed && m.unparsed.length) {
+    return `<b>Achei ${m.seriesLinks.toLocaleString('pt-BR')} links de episódios, mas não reconheci o formato dos nomes.</b> Exemplos: ${m.unparsed.slice(0, 3).map((x) => `“${esc(x)}”`).join(', ')}.`;
+  }
+  if (m.note) return `<b>Sem séries nesta importação.</b> O que aconteceu: ${esc(m.note)}.`;
+  if (m.seriesLinks === 0) return '<b>Sem séries nesta importação:</b> a playlist recebida não tinha nenhum link de episódio (/series/). Se importou pelo botão de favoritos, apague o favorito antigo, arraste o novo (logo abaixo, em “Outras formas de importar”) e importe de novo.';
+  return 'Sem séries nesta importação. Para trazer os episódios, importe de novo — pelo link ou pelo botão de favoritos novo (apague o antigo e arraste outra vez).';
+}
 /** "41.987 filmes e 1.203 séries (38.410 episódios)" */
 function plSummary(m) {
   if (!m) return '';
@@ -2590,7 +2604,7 @@ function playlistPanelHTML() {
     <h3 class="invite__title">Sua <em>playlist</em></h3>
     <p class="muted small">Com a playlist, o botão <b>“Assistir agora”</b> leva direto ao <b>link do filme</b> — ou do <b>episódio</b>, nas séries —, numa nova aba. A lista fica salva na sua conta, só para você (nem o seu par vê), e aparece sozinha nos seus outros aparelhos.</p>
     ${m ? `<p class="pl__status">${plSummary(m)} · importada ${fmtAgo(m.importedAt)} · ${Playlist.syncedAt ? 'sincronizada na sua conta' : 'só neste aparelho'}</p>
-      ${!m.shows ? '<p class="pl__hint">Sem séries nesta importação. Para trazer os episódios, importe de novo (pelo link ou pelo botão de favoritos novo, arrastado outra vez).</p>' : ''}` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
+      ${!m.shows ? `<p class="pl__hint">${seriesHint(m)}</p>` : ''}` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
     <div class="pl__link">
       <span class="pl__mask">
         <input id="pl-url" type="${Playlist.url ? 'password' : 'url'}" inputmode="url" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="Link da playlist (http://…)" value="${esc(Playlist.url || '')}">

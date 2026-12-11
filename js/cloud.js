@@ -340,6 +340,7 @@ export async function savePlaylistCloud(pack) {
   await setDoc(doc(plCol(), 'meta'), {
     base: pack.base || '', parts: parts.length, count: m.count || 0,
     sbase: pack.sbase || '', sparts: sparts.length, shows: m.shows || 0, episodes: m.episodes || 0,
+    seriesLinks: m.seriesLinks || 0, unparsed: m.unparsed || [], note: m.note || '',
     importedAt: m.importedAt || Date.now(), source: m.source || '',
     creds: pack.creds || null, site: pack.site || '', updatedAt,
   });
@@ -357,7 +358,10 @@ export async function loadPlaylistCloud(meta) {
   const [json, sjson] = await Promise.all([load('c', meta.parts), load('s', meta.sparts)]);
   return {
     base: meta.base, json, sbase: meta.sbase || '', sjson,
-    meta: { count: meta.count, shows: meta.shows || 0, episodes: meta.episodes || 0, importedAt: meta.importedAt, source: meta.source },
+    meta: {
+      count: meta.count, shows: meta.shows || 0, episodes: meta.episodes || 0, importedAt: meta.importedAt, source: meta.source,
+      seriesLinks: meta.seriesLinks || 0, unparsed: meta.unparsed || [], note: meta.note || '',
+    },
     creds: meta.creds || null, site: meta.site || '',
   };
 }
