@@ -475,7 +475,10 @@ const Home = {
   /** posições de encaixe dentro da área de rolagem: abertura + cada filme */
   snapTops() {
     const feed = $('#catalog-grid');
-    return [0, ...$$('#catalog-grid .reel').map((r) => feed.offsetTop + r.offsetTop)];
+    // topo mais alto que a tela (ex.: com a noite agendada): o fim dele também é uma parada,
+    // senão "Sortear de novo" e os gêneros ficariam escondidos (pularia direto para o 1º título)
+    const introEnd = feed.offsetTop - this.scroller.clientHeight;
+    return [0, ...(introEnd > 24 ? [introEnd] : []), ...$$('#catalog-grid .reel').map((r) => feed.offsetTop + r.offsetTop)];
   },
 
   /* O encaixe é nativo (um filme por gesto, sempre completo). Só um caso precisa de ajuda:
@@ -544,8 +547,8 @@ const Home = {
   },
 
   toFeed() {
-    const list = this.snapTops();
-    if (list.length > 1) this.scroller.scrollTo({ top: list[1], behavior: 'smooth' });
+    const feed = $('#catalog-grid'), first = $('#catalog-grid .reel');
+    if (first) this.scroller.scrollTo({ top: feed.offsetTop + first.offsetTop, behavior: 'smooth' });
   },
 
   onIndex(i) {

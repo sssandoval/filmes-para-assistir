@@ -1734,3 +1734,9 @@ html.home-locked body { overscroll-behavior: none; }
   .ep__still { width: 168px; }
 }
 .kind-seg[hidden] { display: none; }
+
+/* catálogo: o topo cabe na tela (título encolhe em telas baixas) e, se ainda ficar
+   mais alto que a tela (ex.: com a noite agendada), o fim dele também é um ponto de parada,
+   para "Sortear de novo" nunca ser pulado pelo encaixe da rolagem */
+.intro__title { font-size: min(clamp(4.4rem, 22vw, 12rem), 15svh); }
+.intro-end { height: 0; scroll-snap-align: end; }
