@@ -9,7 +9,7 @@ import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, setDoc,
   updateDoc, deleteDoc, collection, onSnapshot, runTransaction, writeBatch, addDoc, arrayUnion, increment,
 } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js';
-import { snapshot } from './tmdb.js';
+import { snapshot, isTV } from './tmdb.js';
 
 const app = initializeApp(CONFIG.firebase);
 
@@ -43,11 +43,30 @@ export const state = {
   their: { watched: new Map(), watchlist: new Map() },
   coupleList: new Map(),
   sessions: new Map(), // noites de filme agendadas (do casal)
+  // séries: mesmas listas, em coleções próprias; progress = "assistindo" (temporada/episódio onde parou)
+  tv: {
+    my: { watched: new Map(), watchlist: new Map(), progress: new Map() },
+    their: { watched: new Map(), watchlist: new Map(), progress: new Map() },
+    coupleList: new Map(),
+  },
 };
+/** coleções do Firestore de cada lista (séries têm as suas) */
+const TV_COL = { watched: 'tvWatched', watchlist: 'tvWatchlist', progress: 'tvProgress' };
+const TV_LISTS = Object.keys(TV_COL);
+const colName = (list, id) => (isTV(id) ? TV_COL[list] : list);
+/** onde estão os dados de um item no estado: filmes em state, séries em state.tv */
+const store = (id) => (isTV(id) ? state.tv : state);
+const freshTV = () => ({ watched: new Map(), watchlist: new Map(), progress: new Map() });
 export const on = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const emit = (what) => listeners.forEach((fn) => fn(what));
 
 let unsubs = { profile: null, my: [], couple: null, partner: [], coupleList: null, sessions: null };
+// avisa uma vez se as regras do Firestore ainda não liberam as coleções de séries
+let rulesWarned = false;
+const tvDenied = (e) => {
+  if (rulesWarned || !e || e.code !== 'permission-denied') return;
+  rulesWarned = true; emit('tvRules');
+};
 let authPending = false;   // emite 'auth' uma vez a cada login/logout
 let signingUpName = null; // evita corrida entre o cadastro e a criação automática do perfil
 let signingUpPhoto = null; // foto escolhida no cadastro (data URL já reduzida)
@@ -66,6 +85,7 @@ onAuthStateChanged(auth, async (user) => {
   state.my = { watched: new Map(), watchlist: new Map() };
   state.their = { watched: new Map(), watchlist: new Map() };
   state.coupleList = new Map();
+  state.tv = { my: freshTV(), their: freshTV(), coupleList: new Map() };
 
   if (!user) { state.ready = true; emit('auth'); return; }
   authPending = true;
@@ -97,6 +117,8 @@ onAuthStateChanged(auth, async (user) => {
   });
   unsubs.my = ['watched', 'watchlist'].map((list) =>
     onSnapshot(collection(db, 'users', user.uid, list), (s) => { state.my[list] = mapFrom(s); emit('my'); }));
+  TV_LISTS.forEach((list) => unsubs.my.push(
+    onSnapshot(collection(db, 'users', user.uid, TV_COL[list]), (s) => { state.tv.my[list] = mapFrom(s); emit('my'); }, tvDenied)));
 });
 
 function watchCouple(cid) {
@@ -106,6 +128,7 @@ function watchCouple(cid) {
   state.couple = null; state.partner = null; state.partnerId = null;
   state.their = { watched: new Map(), watchlist: new Map() };
   state.coupleList = new Map();
+  state.tv.their = freshTV(); state.tv.coupleList = new Map();
   if (!cid) { emit('couple'); return; }
 
   unsubs.couple = onSnapshot(doc(db, 'couples', cid), (s) => {
@@ -118,14 +141,20 @@ function watchCouple(cid) {
         onSnapshot(doc(db, 'users', pid), (p) => { state.partner = { id: pid, ...p.data() }; emit('couple'); }),
         ...['watched', 'watchlist'].map((list) =>
           onSnapshot(collection(db, 'users', pid, list), (x) => { state.their[list] = mapFrom(x); emit('their'); }, () => {})),
+        ...TV_LISTS.map((list) =>
+          onSnapshot(collection(db, 'users', pid, TV_COL[list]), (x) => { state.tv.their[list] = mapFrom(x); emit('their'); }, () => {})),
       ];
     }
     emit('couple');
   }, () => { state.couple = null; emit('couple'); });
 
-  unsubs.coupleList = onSnapshot(collection(db, 'couples', cid, 'watchlist'), (s) => {
+  const offMovies = onSnapshot(collection(db, 'couples', cid, 'watchlist'), (s) => {
     state.coupleList = mapFrom(s); emit('coupleList');
   }, () => {});
+  const offTV = onSnapshot(collection(db, 'couples', cid, 'tvWatchlist'), (s) => {
+    state.tv.coupleList = mapFrom(s); emit('coupleList');
+  }, () => {});
+  unsubs.coupleList = [offMovies, offTV];
   unsubs.sessions = onSnapshot(collection(db, 'couples', cid, 'sessions'), (s) => {
     state.sessions = mapFrom(s); emit('sessions');
   }, () => {});
@@ -176,36 +205,53 @@ export function authErrorMessage(e) {
 }
 
 /* ---------- listas pessoais ---------- */
-const myCol = (list) => collection(db, 'users', state.user.uid, list);
+// myCol(lista, id): a coleção certa (filme ou série) a partir do id
+const myCol = (list, id) => collection(db, 'users', state.user.uid, colName(list, id));
 export async function markWatched(movie, watchedAt = Date.now()) {
-  await setDoc(doc(myCol('watched'), movie.id), { movie: snapshot(movie), watchedAt }, { merge: true });
-  if (state.my.watchlist.has(movie.id)) await deleteDoc(doc(myCol('watchlist'), movie.id));
+  const st = store(movie.id);
+  await setDoc(doc(myCol('watched', movie.id), movie.id), { movie: snapshot(movie), watchedAt }, { merge: true });
+  if (st.my.watchlist.has(movie.id)) await deleteDoc(doc(myCol('watchlist', movie.id), movie.id));
+  // série terminada sai de "assistindo"
+  if (isTV(movie.id) && st.my.progress.has(movie.id)) await deleteDoc(doc(myCol('progress', movie.id), movie.id));
 }
 export async function unmarkWatched(id) {
-  const mine = state.my.watched.get(id);
+  const st = store(id);
+  const mine = st.my.watched.get(id);
   // se tinha sido "juntos" e fui eu que marquei para o par, desfaz lá também
-  const theirs = state.their.watched.get(id);
+  const theirs = st.their.watched.get(id);
   if (mine && mine.together && theirs && theirs.addedBy === state.user.uid && state.partnerId) {
-    await deleteDoc(doc(db, 'users', state.partnerId, 'watched', id)).catch(() => {});
+    await deleteDoc(doc(db, 'users', state.partnerId, colName('watched', id), id)).catch(() => {});
   }
-  await deleteDoc(doc(myCol('watched'), id));
+  await deleteDoc(doc(myCol('watched', id), id));
 }
+
+/* ---------- séries: onde parou (temporada/episódio) ---------- */
+export async function setProgress(show, season, episode, epName = '') {
+  const st = store(show.id);
+  await setDoc(doc(myCol('progress', show.id), show.id), {
+    movie: snapshot(show), season: +season, episode: +episode, epName: String(epName || '').slice(0, 120) || null,
+    updatedAt: Date.now(), startedAt: (st.my.progress.get(show.id) || {}).startedAt || Date.now(),
+  });
+  if (st.my.watchlist.has(show.id)) await deleteDoc(doc(myCol('watchlist', show.id), show.id)).catch(() => {});
+}
+export const clearProgress = (id) => deleteDoc(doc(myCol('progress', id), id));
 
 /* ---------- avaliação (1 a 5 estrelas + frase opcional) ---------- */
 export async function rate(id, rating, review) {
   const data = { rating: rating ? Math.max(1, Math.min(5, Math.round(rating))) : null, review: (review || '').trim().slice(0, 140) || null, ratedAt: Date.now() };
-  await updateDoc(doc(myCol('watched'), id), data);
+  await updateDoc(doc(myCol('watched', id), id), data);
 }
 
 /* ---------- "assistimos juntos": marca nos vistos dos dois ---------- */
 export async function setTogether(movie, on) {
   const me = state.user.uid, pid = state.partnerId;
   if (!pid) throw new Error('Convide seu par primeiro.');
-  const mineRef = doc(db, 'users', me, 'watched', movie.id);
-  const theirRef = doc(db, 'users', pid, 'watched', movie.id);
-  const theirs = state.their.watched.get(movie.id);
+  const st = store(movie.id), col = colName('watched', movie.id);
+  const mineRef = doc(db, 'users', me, col, movie.id);
+  const theirRef = doc(db, 'users', pid, col, movie.id);
+  const theirs = st.their.watched.get(movie.id);
   if (on) {
-    const when = (state.my.watched.get(movie.id) || {}).watchedAt || Date.now();
+    const when = (st.my.watched.get(movie.id) || {}).watchedAt || Date.now();
     await setDoc(mineRef, { movie: snapshot(movie), watchedAt: when, together: true }, { merge: true });
     if (theirs) await updateDoc(theirRef, { together: true });
     else await setDoc(theirRef, { movie: snapshot(movie), watchedAt: when, together: true, addedBy: me });
@@ -215,17 +261,17 @@ export async function setTogether(movie, on) {
     else if (theirs) await updateDoc(theirRef, { together: false });
   }
 }
-export const addWatchlist = (movie) => setDoc(doc(myCol('watchlist'), movie.id), { movie: snapshot(movie), addedAt: Date.now() });
-export const removeWatchlist = (id) => deleteDoc(doc(myCol('watchlist'), id));
+export const addWatchlist = (movie) => setDoc(doc(myCol('watchlist', movie.id), movie.id), { movie: snapshot(movie), addedAt: Date.now() });
+export const removeWatchlist = (id) => deleteDoc(doc(myCol('watchlist', id), id));
 
 /* ---------- lista do casal ---------- */
 export async function addCoupleList(movie) {
   if (!state.couple) throw new Error('sem casal');
-  await setDoc(doc(db, 'couples', state.couple.id, 'watchlist', movie.id), {
+  await setDoc(doc(db, 'couples', state.couple.id, colName('watchlist', movie.id), movie.id), {
     movie: snapshot(movie), addedAt: Date.now(), addedBy: state.user.uid,
   });
 }
-export const removeCoupleList = (id) => deleteDoc(doc(db, 'couples', state.couple.id, 'watchlist', id));
+export const removeCoupleList = (id) => deleteDoc(doc(db, 'couples', state.couple.id, colName('watchlist', id), id));
 
 /* ---------- convites e casal ---------- */
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sem 0/O/1/I
@@ -284,16 +330,21 @@ const plCol = () => collection(db, 'users', state.user.uid, 'playlist');
 export async function savePlaylistCloud(pack) {
   const prev = await getDoc(doc(plCol(), 'meta')).catch(() => null);
   const prevParts = prev && prev.exists() ? prev.data().parts || 0 : 0;
-  const parts = [];
-  for (let i = 0; i < pack.json.length; i += PART) parts.push(pack.json.slice(i, i + PART));
+  const prevSParts = prev && prev.exists() ? prev.data().sparts || 0 : 0;
+  const split = (txt) => { const out = []; for (let i = 0; i < (txt || '').length; i += PART) out.push(txt.slice(i, i + PART)); return out; };
+  const parts = split(pack.json), sparts = split(pack.sjson);
   for (let i = 0; i < parts.length; i++) await setDoc(doc(plCol(), `c${i}`), { d: parts[i] });
+  for (let i = 0; i < sparts.length; i++) await setDoc(doc(plCol(), `s${i}`), { d: sparts[i] });
   const updatedAt = Date.now();
+  const m = pack.meta || {};
   await setDoc(doc(plCol(), 'meta'), {
-    base: pack.base || '', parts: parts.length, count: pack.meta ? pack.meta.count : 0,
-    importedAt: pack.meta ? pack.meta.importedAt : Date.now(), source: (pack.meta && pack.meta.source) || '',
+    base: pack.base || '', parts: parts.length, count: m.count || 0,
+    sbase: pack.sbase || '', sparts: sparts.length, shows: m.shows || 0, episodes: m.episodes || 0,
+    importedAt: m.importedAt || Date.now(), source: m.source || '',
     creds: pack.creds || null, site: pack.site || '', updatedAt,
   });
   for (let i = parts.length; i < prevParts; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
+  for (let i = sparts.length; i < prevSParts; i++) await deleteDoc(doc(plCol(), `s${i}`)).catch(() => {});
   return updatedAt;
 }
 export async function playlistCloudMeta() {
@@ -301,16 +352,21 @@ export async function playlistCloudMeta() {
   return m.exists() ? m.data() : null;
 }
 export async function loadPlaylistCloud(meta) {
-  const parts = await Promise.all(Array.from({ length: meta.parts }, (_, i) => getDoc(doc(plCol(), `c${i}`))));
+  const load = (prefix, n) => Promise.all(Array.from({ length: n || 0 }, (_, i) => getDoc(doc(plCol(), `${prefix}${i}`))))
+    .then((list) => list.map((p) => (p.exists() ? p.data().d : '')).join(''));
+  const [json, sjson] = await Promise.all([load('c', meta.parts), load('s', meta.sparts)]);
   return {
-    base: meta.base, json: parts.map((p) => (p.exists() ? p.data().d : '')).join(''),
-    meta: { count: meta.count, importedAt: meta.importedAt, source: meta.source }, creds: meta.creds || null, site: meta.site || '',
+    base: meta.base, json, sbase: meta.sbase || '', sjson,
+    meta: { count: meta.count, shows: meta.shows || 0, episodes: meta.episodes || 0, importedAt: meta.importedAt, source: meta.source },
+    creds: meta.creds || null, site: meta.site || '',
   };
 }
 export async function clearPlaylistCloud() {
   const m = await getDoc(doc(plCol(), 'meta')).catch(() => null);
   const n = m && m.exists() ? m.data().parts || 0 : 0;
+  const ns = m && m.exists() ? m.data().sparts || 0 : 0;
   for (let i = 0; i < n; i++) await deleteDoc(doc(plCol(), `c${i}`)).catch(() => {});
+  for (let i = 0; i < ns; i++) await deleteDoc(doc(plCol(), `s${i}`)).catch(() => {});
   await deleteDoc(doc(plCol(), 'meta')).catch(() => {});
 }
 

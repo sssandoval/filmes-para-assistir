@@ -27,6 +27,38 @@ const fmtAgo = (ts) => {
   return rtf.format(Math.round(d / 86400), 'day');
 };
 const S = Cloud.state;
+const isTV = TMDB.isTV;
+/** dados do item: filmes em S (S.my, S.their, S.coupleList), séries em S.tv (mesmo formato) */
+const ST = (id) => (isTV(id) ? S.tv : S);
+/** catálogo e lista mostram filmes OU séries; a escolha fica salva no aparelho */
+const Kind = {
+  cur: (() => { try { return localStorage.getItem('fpa_kind') === 'tv' ? 'tv' : 'movie'; } catch { return 'movie'; } })(),
+  get tv() { return this.cur === 'tv'; },
+  store() { return this.tv ? S.tv : S; },
+  set(k) {
+    if (k === this.cur) return;
+    this.cur = k;
+    try { localStorage.setItem('fpa_kind', k); } catch { /* ok */ }
+    this.apply();
+    Home.switchKind();
+    if (Router.current === 'list') MyList.render();
+    syncActionStates();
+  },
+  apply() {
+    const tv = this.tv;
+    document.body.classList.toggle('kind-tv', tv);
+    $$('.logo__a').forEach((el) => { el.textContent = tv ? 'Séries' : 'Filmes'; });
+    $$('.topbar .logo').forEach((el) => el.setAttribute('aria-label', `${tv ? 'Séries' : 'Filmes'} para Assistir — início`));
+    const t = $('#intro-title'); if (t) t.innerHTML = `${tv ? 'Séries' : 'Filmes'}<br><em>para assistir</em>`;
+    const l = $('#intro-lede'); if (l) l.textContent = tv
+      ? 'Uma série por tela, em ordem aleatória. Marque o que já viu, o que está assistindo e continue de onde parou.'
+      : 'Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.';
+    const si = $('#search-input'); if (si) si.placeholder = tv ? 'Buscar uma série — Breaking Bad, Dark…' : 'Buscar um título — Interestelar, Batman…';
+    const sl = $('#search-label'); if (sl) sl.textContent = tv ? 'Buscar série' : 'Buscar filme';
+    $$('[data-kindset]').forEach((b) => { const on = b.dataset.kindset === this.cur; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); });
+    document.title = `${tv ? 'Séries' : 'Filmes'} para Assistir`;
+  },
+};
 const myName = () => (S.profile && S.profile.name) || 'Você';
 const partnerName = () => (S.partner && S.partner.name) || (S.couple && S.couple.names && S.couple.names[S.partnerId]) || 'Seu par';
 
@@ -103,7 +135,7 @@ function reg(m) {
 async function full(id) {
   const m = registry.get(id);
   // castPeople só existe quando os detalhes completos já vieram do TMDB (o que está salvo na lista não tem elenco)
-  if (m && m.director !== undefined && m.runtime && m.castPeople) return m;
+  if (m && m.full) return m;
   return reg(await TMDB.details(id));
 }
 
@@ -129,31 +161,33 @@ function actionButtons({ compact = true, couple = false, trailer = false } = {})
 }
 
 function syncActionStates() {
-  const w = S.my.watched, l = S.my.watchlist, c = S.coupleList, tw = S.their.watched;
-  $$('[data-action="watch"]').forEach((b) => {
-    const h = b.closest('[data-id]'); if (!h) return;
-    const on = w.has(h.dataset.id);
+  const each = (sel, fn) => $$(sel).forEach((b) => { const h = b.closest('[data-id]'); if (h) fn(b, h.dataset.id, ST(h.dataset.id)); });
+  each('[data-action="watch"]', (b, id, st) => {
+    const on = st.my.watched.has(id);
     b.classList.toggle('is-on', on);
-    const sp = b.querySelector('span'); if (sp) sp.textContent = on ? 'Assistido' : 'Já assisti';
+    const sp = b.querySelector('span'); if (sp) sp.textContent = on ? (isTV(id) ? 'Assistida' : 'Assistido') : 'Já assisti';
   });
-  $$('[data-action="watchlist"]').forEach((b) => {
-    const h = b.closest('[data-id]'); if (!h) return;
-    const on = l.has(h.dataset.id);
+  each('[data-action="watchlist"]', (b, id, st) => {
+    const on = st.my.watchlist.has(id);
     b.classList.toggle('is-on', on);
     const sp = b.querySelector('span'); if (sp) sp.textContent = on ? 'Na lista' : 'Quero ver';
   });
-  $$('[data-action="couplelist"]').forEach((b) => {
-    const h = b.closest('[data-id]'); if (!h) return;
-    b.classList.toggle('is-on', c.has(h.dataset.id));
-    const sp = b.querySelector('span'); if (sp) sp.textContent = c.has(h.dataset.id) ? 'Na lista do casal' : 'Lista do casal';
+  each('[data-action="couplelist"]', (b, id, st) => {
+    const on = st.coupleList.has(id);
+    b.classList.toggle('is-on', on);
+    const sp = b.querySelector('span'); if (sp) sp.textContent = on ? 'Na lista do casal' : 'Lista do casal';
   });
   $$('.reel').forEach((r) => {
-    r.classList.toggle('is-seen', w.has(r.dataset.id));
+    const id = r.dataset.id, st = ST(id);
+    r.classList.toggle('is-seen', st.my.watched.has(id));
     const pb = r.querySelector('.reel__partner');
-    if (pb) { const on = tw.has(r.dataset.id); pb.hidden = !on; if (on) pb.textContent = `${partnerName()} já viu`; }
+    if (pb) { const on = st.their.watched.has(id); pb.hidden = !on; if (on) pb.textContent = `${partnerName()} já viu`; }
+    const pr = r.querySelector('.reel__prog');
+    if (pr) { const p = isTV(id) && S.tv.my.progress.get(id); pr.hidden = !p || st.my.watched.has(id); if (p) pr.textContent = `Assistindo · T${p.season} E${p.episode}`; }
   });
   addPlayButtons();
-  const n = w.size;
+  const k = Kind.store().my;
+  const n = k.watched.size + (Kind.tv ? k.progress.size : 0);
   ['#list-badge', '#list-badge-m'].forEach((s) => { const b = $(s); if (b) { b.textContent = n; b.hidden = !n; } });
 }
 
@@ -385,8 +419,20 @@ const Home = {
   query: '',
   token: 0,
 
+  renderChips() {
+    const list = Kind.tv ? TMDB.FILTERS_TV : TMDB.FILTERS;
+    $('#genre-chips').innerHTML = list.map(([k, l]) => `<button class="chip-btn ${String(k) === String(this.genre) ? 'is-active' : ''}" data-genre="${k}" type="button">${esc(l)}</button>`).join('');
+  },
+  /** troca filmes ↔ séries: novo sorteio, gêneros do tipo, busca limpa */
+  switchKind() {
+    this.genre = 'all'; this.query = ''; this.token++; this.loading = false;
+    this.renderChips();
+    $('#search-input').value = ''; $('#search-clear').hidden = true;
+    this.scroller.scrollTo({ top: 0, behavior: 'auto' });
+    this.reset();
+  },
   init() {
-    $('#genre-chips').innerHTML = TMDB.FILTERS.map(([k, l]) => `<button class="chip-btn ${k === 'all' ? 'is-active' : ''}" data-genre="${k}" type="button">${esc(l)}</button>`).join('');
+    this.renderChips();
     $('#genre-chips').addEventListener('click', (e) => {
       const b = e.target.closest('.chip-btn'); if (!b) return;
       this.genre = b.dataset.genre;
@@ -400,7 +446,7 @@ const Home = {
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); this.search(input.value.trim()).then(() => this.toFeed()); } });
     $('#search-clear').addEventListener('click', () => { input.value = ''; $('#search-clear').hidden = true; this.search(''); });
     $('#intro-go').addEventListener('click', () => this.toFeed());
-    $('#intro-shuffle').addEventListener('click', () => { this.reset(); toast('Novo sorteio de filmes'); });
+    $('#intro-shuffle').addEventListener('click', () => { this.reset(); toast(Kind.tv ? 'Novo sorteio de séries' : 'Novo sorteio de filmes'); });
     this.scroller = $('#home-scroller');
     const G = FXE().genie;
     if (G) { G.setScroller(this.scroller); G.onIndex = (i) => this.onIndex(i); }
@@ -502,7 +548,8 @@ const Home = {
 
   async reset() {
     this.items = [];
-    this.feed = new TMDB.RandomFeed(this.genre, new Set(S.my.watched.keys()));
+    const st = Kind.store().my;
+    this.feed = new TMDB.RandomFeed(this.genre, new Set(st.watched.keys()), Kind.cur);
     $('#catalog-grid').innerHTML = '';
     $('#search-status').textContent = '';
     await this.loadMore();
@@ -513,11 +560,12 @@ const Home = {
     this.loading = true;
     const tok = this.token;
     try {
-      const list = await this.feed.next(14);
-      if (tok !== this.token) return;
+      const feed = this.feed;
+      const list = await feed.next(14);
+      if (tok !== this.token || feed !== this.feed) return;
       this.append(list);
     } catch (e) {
-      if (!this.items.length) $('#catalog-grid').innerHTML = `<div class="empty"><p>Não consegui carregar filmes.</p><p class="muted">Confira a conexão e toque em “Sortear de novo”.</p></div>`;
+      if (!this.items.length) $('#catalog-grid').innerHTML = `<div class="empty"><p>Não consegui carregar ${Kind.tv ? 'séries' : 'filmes'}.</p><p class="muted">Confira a conexão e toque em “Sortear de novo”.</p></div>`;
     } finally { this.loading = false; }
   },
 
@@ -534,18 +582,19 @@ const Home = {
   reelHTML(mv, i) {
     const genres = (mv.genres || []).slice(0, 3).join(' / ');
     const bg = TMDB.img(mv.backdrop, 'w780') || TMDB.img(mv.poster, 'w342');
+    const tv = isTV(mv.id);
     return `<article class="card reel" data-id="${esc(mv.id)}">
       <div class="card__inner reel__frame">
         <div class="reel__bg" ${bg ? `style="background-image:url('${bg}')"` : ''}></div>
         <div class="reel__layout">
           ${posterHTML(mv, 'reel__poster', 'w780')}
           <div class="reel__text">
-            <p class="reel__index"><b>${pad2(i + 1)}</b><span class="reel__seen">Já visto</span><span class="reel__partner" hidden></span></p>
+            <p class="reel__index"><b>${pad2(i + 1)}</b><span class="reel__seen">${tv ? 'Assistida' : 'Já visto'}</span>${tv ? '<span class="reel__prog" hidden></span>' : ''}<span class="reel__partner" hidden></span></p>
             <h2 class="reel__title fit-title" style="${titleVars(mv.title)}">${esc(mv.title)}</h2>
             ${mv.original ? `<p class="reel__orig">${esc(mv.original)}</p>` : ''}
             <dl class="reel__facts">
               ${mv.vote ? `<div><dt>Nota</dt><dd class="gold">${fmtVote(mv.vote)}</dd></div>` : ''}
-              ${mv.year ? `<div><dt>Ano</dt><dd>${mv.year}</dd></div>` : ''}
+              ${mv.year ? `<div><dt>${tv ? 'Estreia' : 'Ano'}</dt><dd>${mv.year}</dd></div>` : ''}
               ${genres ? `<div><dt>Gênero</dt><dd>${esc(genres)}</dd></div>` : ''}
             </dl>
             ${mv.overview ? `<p class="reel__plot">${esc(mv.overview)}</p>` : ''}
@@ -563,7 +612,7 @@ const Home = {
     if (!q) { this.token++; this.loading = false; this.reset(); return; }
     st.innerHTML = `<span class="spinner"></span>Procurando “${esc(q)}”…`;
     try {
-      const list = await TMDB.search(q);
+      const list = await TMDB.search(q, Kind.cur);
       if (tok !== this.token) return;
       this.items = [];
       $('#catalog-grid').innerHTML = list.length ? '' : `<div class="empty"><p>Nada encontrado para “${esc(q)}”.</p></div>`;
@@ -630,9 +679,7 @@ const Details = {
     } catch { toast('Não consegui carregar os detalhes'); }
   },
   html(mv, loading) {
-    const p = mv.providers;
-    const provRow = (label, list) => list && list.length ? `<div class="prov"><span class="prov__label">${label}</span><div class="prov__logos">${list.map((x) => `<img src="${x.logo}" alt="${esc(x.name)}" title="${esc(x.name)}" loading="lazy">`).join('')}</div></div>` : '';
-    const q = encodeURIComponent(mv.original || mv.title);
+    if (isTV(mv.id)) return this.tvHtml(mv, loading);
     return `<div class="details" data-id="${esc(mv.id)}">
       <div class="details__backdrop" style="background-image:url('${TMDB.img(mv.backdrop, 'w780') || TMDB.img(mv.poster, 'w342') || ''}')"></div>
       <div class="details__head">
@@ -661,19 +708,90 @@ const Details = {
       ${S.couple ? `<button class="btn btn--block btn--cl" data-action="couplelist" type="button"><i data-lucide="heart"></i><span>Lista do casal</span></button>` : ''}
       ${S.couple ? `<button class="btn btn--block" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar noite de filme</span></button>` : ''}
       ${rateBlockHTML(mv)}
-      <h3 class="details__h">Onde assistir no Brasil</h3>
+      ${whereHTML(mv, loading)}
+    </div>`;
+  },
+
+  /** detalhes de uma série: temporadas, onde parou, episódios */
+  tvHtml(mv, loading) {
+    const years = mv.year ? (mv.lastYear && mv.lastYear !== mv.year ? `${mv.year}–${mv.status === 'Em exibição' ? '' : mv.lastYear}` : `${mv.year}${mv.status === 'Em exibição' ? '–' : ''}`) : '';
+    const people = (list, role) => list.map((c) => personLink(c.id, c.name, role, 'tv')).join(', ');
+    return `<div class="details details--tv" data-id="${esc(mv.id)}">
+      <div class="details__backdrop" style="background-image:url('${TMDB.img(mv.backdrop, 'w780') || TMDB.img(mv.poster, 'w342') || ''}')"></div>
+      <div class="details__head">
+        ${posterHTML(mv, 'poster--details', 'w342')}
+        <div class="details__info">
+          <p class="details__kind">Série${mv.status ? ` · ${esc(mv.status)}` : ''}</p>
+          <h2 class="details__title fit-title" style="${titleVars(mv.title)}">${esc(mv.title)}</h2>
+          ${mv.original ? `<p class="details__orig">${esc(mv.original)}</p>` : ''}
+          <div class="details__meta">
+            ${mv.vote ? `<span class="gold">Nota ${fmtVote(mv.vote)}</span>` : ''}
+            ${years ? `<span>${years}</span>` : ''}
+            ${mv.nSeasons ? `<span>${mv.nSeasons} temporada${mv.nSeasons > 1 ? 's' : ''}</span>` : ''}
+            ${mv.nEpisodes ? `<span>${mv.nEpisodes} ep.</span>` : ''}
+          </div>
+          <p class="details__genres">${esc((mv.genres || []).join(' · '))}</p>
+        </div>
+      </div>
+      ${mv.tagline ? `<p class="details__tagline">“${esc(mv.tagline)}”</p>` : ''}
+      <p class="details__plot">${loading ? '<span class="spinner"></span>Carregando…' : esc(mv.overview || 'Sinopse indisponível em português.')}</p>
+      ${(mv.creators && mv.creators.length) || (mv.castPeople && mv.castPeople.length) || (mv.networks && mv.networks.length) ? `<dl class="details__credits">
+        ${mv.creators && mv.creators.length ? `<div><dt>Criação</dt><dd>${people(mv.creators.slice(0, 3), 'director')}</dd></div>` : ''}
+        ${mv.castPeople && mv.castPeople.length ? `<div><dt>Elenco</dt><dd>${people(mv.castPeople.slice(0, 4), 'cast')}</dd></div>` : ''}
+        ${mv.networks && mv.networks.length ? `<div><dt>Canal</dt><dd>${esc(mv.networks.slice(0, 3).join(', '))}</dd></div>` : ''}
+      </dl>` : ''}
+      ${loading ? '' : tvProgressHTML(mv)}
+      ${actionButtons({ couple: true, trailer: !!mv.trailer })}
+      ${S.couple ? `<button class="btn btn--block btn--cl" data-action="couplelist" type="button"><i data-lucide="heart"></i><span>Lista do casal</span></button>` : ''}
+      ${rateBlockHTML(mv)}
+      ${whereHTML(mv, loading)}
+    </div>`;
+  },
+};
+
+/** "Onde assistir no Brasil" + links externos (filmes e séries) */
+function whereHTML(mv, loading) {
+  const p = mv.providers;
+  const provRow = (label, list) => list && list.length ? `<div class="prov"><span class="prov__label">${label}</span><div class="prov__logos">${list.map((x) => `<img src="${x.logo}" alt="${esc(x.name)}" title="${esc(x.name)}" loading="lazy">`).join('')}</div></div>` : '';
+  const imdb = mv.imdbId ? `<a class="where__item" href="https://www.imdb.com/title/${mv.imdbId}/" target="_blank" rel="noopener"><span>IMDb<small>Notas, elenco e curiosidades</small></span><i data-lucide="external-link"></i></a>` : '';
+  return `<h3 class="details__h">Onde assistir no Brasil</h3>
       ${loading ? '' : p && (p.flatrate.length || p.rent.length || p.buy.length)
         ? `${provRow('Assinatura', p.flatrate)}${provRow('Aluguel', p.rent)}${provRow('Compra', p.buy)}
            <p class="muted small">Dados do JustWatch via TMDB.</p>`
         : '<p class="muted small">Nenhum serviço de streaming informado para o Brasil agora.</p>'}
       <div class="where">
         ${p && p.link ? `<a class="where__item" href="${p.link}" target="_blank" rel="noopener"><span>Ver todas as opções<small>JustWatch / TMDB</small></span><i data-lucide="external-link"></i></a>` : ''}
-        ${mv.imdbId ? `<a class="where__item" href="https://www.imdb.com/title/${mv.imdbId}/" target="_blank" rel="noopener"><span>IMDb<small>Notas, elenco e curiosidades</small></span><i data-lucide="external-link"></i></a>` : ''}
+        ${imdb}
         <a class="where__item" href="https://www.google.com/search?q=${encodeURIComponent('onde assistir ' + (mv.original || mv.title) + ' ' + (mv.year || ''))}" target="_blank" rel="noopener"><span>Google<small>Busca rápida</small></span><i data-lucide="external-link"></i></a>
-      </div>
-    </div>`;
-  },
-};
+      </div>`;
+}
+
+/** bloco "onde parei" de uma série: continuar, escolher episódio, progresso do par */
+function tvProgressHTML(mv) {
+  const p = S.tv.my.progress.get(mv.id);
+  const tp = S.couple ? S.tv.their.progress.get(mv.id) : null;
+  const done = S.tv.my.watched.has(mv.id);
+  const sh = Playlist.findShow(mv);
+  const url = p && sh ? Playlist.episodeUrl(sh, p.season, p.episode) : null;
+  const pn = partnerName().split(/\s+/)[0];
+  const ep = (x) => `T${x.season} · E${x.episode}`;
+  const nEps = sh ? sh.eps.length : 0;
+  return `<div class="tvprog" data-tvprog>
+    ${p ? `<p class="kicker">Você parou em</p>
+      <p class="tvprog__now"><b>${ep(p)}</b>${p.epName ? `<span>${esc(p.epName)}</span>` : ''}</p>`
+      : `<p class="kicker">${done ? 'Você já assistiu' : sh ? 'Na sua playlist' : 'Episódios'}</p>`}
+    <div class="tvprog__row">
+      ${url ? `<button class="btn btn--primary btn--watchnow" data-action="continue" data-s="${p.season}" data-e="${p.episode}" type="button" data-own-pop><i data-lucide="play"></i><span>Continuar ${ep(p).replace(' · ', ' ')}</span></button>` : ''}
+      ${!p && sh ? `<button class="btn btn--primary btn--watchnow" data-action="episodes" type="button"><i data-lucide="play"></i><span>Assistir</span></button>` : ''}
+      <button class="btn" data-action="episodes" type="button"><i data-lucide="list-video"></i><span>${p || sh ? 'Temporadas e episódios' : 'Marcar onde parei'}</span></button>
+    </div>
+    ${sh ? `<p class="tvprog__from">${nEps} episódio${nEps === 1 ? '' : 's'} na sua playlist</p>`
+      : Playlist.entries.length || Playlist.series.length ? '<p class="tvprog__from">Essa série não está na sua playlist — dá para marcar onde parou mesmo assim.</p>' : ''}
+    ${!sh && Playlist.site ? '<button class="btn btn--link" data-action="site" type="button">Assistir no meu site</button>' : ''}
+    ${tp ? `<p class="tvprog__partner">${esc(pn)} parou em <b>${ep(tp)}</b>${tp.epName ? ` — ${esc(tp.epName)}` : ''}</p>` : ''}
+    ${p ? '<button class="btn btn--link btn--danger" data-action="unprogress" type="button">Não estou mais assistindo</button>' : ''}
+  </div>`;
+}
 
 /* =========================================================================
    DROPDOWN — menu de opções no estilo do site (no lugar do <select> nativo)
@@ -765,15 +883,157 @@ class Dropdown {
 }
 
 /* =========================================================================
+   EPISÓDIOS — escolher temporada/episódio, abrir o link da playlist e salvar onde parou
+   ========================================================================= */
+const MONTHS_SHORT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const fmtDay = (iso) => { if (!iso) return ''; const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTHS_SHORT[m - 1]} ${y}`; };
+const Episodes = {
+  id: null, show: null, season: null, eps: [], tk: 0, stk: 0,
+  get isOpen() { return !!$('#sheet-content .eps'); },
+  /** próximo episódio depois de (s, e), pelas contagens das temporadas */
+  next(show, s, e) {
+    const seasons = (show.seasons || []).filter((x) => x.n > 0);
+    const cur = seasons.find((x) => x.n === s);
+    if (cur && e < cur.count) return { s, e: e + 1 };
+    const nx = seasons.find((x) => x.n > s);
+    return nx ? { s: nx.n, e: 1 } : null;
+  },
+  async open(id, season) {
+    const tk = ++this.tk;
+    this.id = id;
+    const base = registry.get(id) || (S.tv.my.progress.get(id) || S.tv.my.watched.get(id) || S.tv.my.watchlist.get(id) || {}).movie || { title: 'Série' };
+    Sheet.open(`<div class="eps" data-id="${esc(id)}">${this.headHTML(base, null)}<p class="muted"><span class="spinner"></span>Carregando temporadas…</p></div>`);
+    $('#sheet .sheet__panel').scrollTop = 0;
+    let show;
+    try { show = await full(id); } catch { if (tk === this.tk) toast('Não consegui carregar a série'); return; }
+    if (tk !== this.tk || !this.isOpen) return;
+    Details.current = null;
+    this.show = show;
+    const seasons = show.seasons || [];
+    const p = S.tv.my.progress.get(id);
+    const first = seasons.find((x) => x.n > 0) || seasons[0];
+    this.season = season != null ? +season : p && seasons.some((x) => x.n === p.season) ? p.season : first ? first.n : null;
+    this.renderShell();
+    if (this.season != null) await this.loadSeason(this.season);
+  },
+  headHTML(show, sh) {
+    const n = sh ? sh.eps.length : 0;
+    return `<div class="eps__head">
+      <button class="btn btn--link filmo__back" type="button" data-eps-back><i data-lucide="arrow-left"></i><span>${esc(show.title)}</span></button>
+      <p class="kicker">Temporadas e episódios</p>
+      <h2 class="invite__title">${esc(show.title)}</h2>
+      ${show.seasons ? `<p class="eps__sub">${show.nSeasons || show.seasons.filter((x) => x.n > 0).length} temporada${(show.nSeasons || 0) === 1 ? '' : 's'} · ${sh ? `${n} episódio${n === 1 ? '' : 's'} na sua playlist — toque para assistir` : 'fora da sua playlist — toque num episódio para marcar onde parou'}</p>` : ''}
+    </div>`;
+  },
+  renderShell() {
+    const show = this.show, sh = Playlist.findShow(show);
+    const seasons = show.seasons || [];
+    $('#sheet-content').innerHTML = `<div class="eps" data-id="${esc(show.id)}">
+      ${this.headHTML(show, sh)}
+      <div class="eps__resume" id="eps-resume">${this.resumeHTML()}</div>
+      ${seasons.length ? `<div class="eps__seasons" role="tablist" aria-label="Temporadas">
+        ${seasons.map((x) => `<button class="eps__season ${x.n === this.season ? 'is-active' : ''}" type="button" role="tab" aria-selected="${x.n === this.season}" data-season="${x.n}">
+          <b>${x.n === 0 ? 'Especiais' : `T${x.n}`}</b><small>${x.count} ep.${sh ? ` · ${sh.eps.filter((e) => e[0] === x.n).length} na playlist` : ''}</small></button>`).join('')}
+      </div>
+      <div class="eps__list" id="eps-list"></div>` : '<p class="muted">O TMDB ainda não tem a lista de episódios dessa série.</p>'}
+    </div>`;
+    icons();
+  },
+  resumeHTML() {
+    const show = this.show; if (!show) return '';
+    const p = S.tv.my.progress.get(show.id), sh = Playlist.findShow(show);
+    if (!p) return '';
+    const nx = this.next(show, p.season, p.episode);
+    const has = (s, e) => !!(sh && Playlist.episodeUrl(sh, s, e));
+    return `<div class="eps__resume-card">
+      <div><p class="kicker">Você parou em</p><p class="tvprog__now"><b>T${p.season} · E${p.episode}</b>${p.epName ? `<span>${esc(p.epName)}</span>` : ''}</p></div>
+      <div class="tvprog__row">
+        <button class="btn btn--primary btn--watchnow" type="button" data-ep-go data-s="${p.season}" data-e="${p.episode}" data-own-pop><i data-lucide="${has(p.season, p.episode) ? 'play' : 'rotate-ccw'}"></i><span>${has(p.season, p.episode) ? 'Continuar' : 'Ir para o episódio'}</span></button>
+        ${nx ? `<button class="btn" type="button" data-ep-go data-s="${nx.s}" data-e="${nx.e}" data-own-pop><i data-lucide="${has(nx.s, nx.e) ? 'skip-forward' : 'check'}"></i><span>${has(nx.s, nx.e) ? 'Próximo' : 'Vi o próximo'}: T${nx.s} E${nx.e}</span></button>` : ''}
+      </div>
+    </div>`;
+  },
+  async loadSeason(n) {
+    const tk = ++this.stk;
+    this.season = +n;
+    $$('.eps__season').forEach((b) => { const on = +b.dataset.season === this.season; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); });
+    const act = $('.eps__season.is-active'); if (act) act.scrollIntoView({ block: 'nearest', inline: 'center' });
+    const box = $('#eps-list'); if (!box) return;
+    box.innerHTML = '<p class="muted"><span class="spinner"></span>Carregando episódios…</p>';
+    let eps;
+    try { eps = await TMDB.season(this.show.id, this.season); } catch { if (tk === this.stk) box.innerHTML = '<p class="muted">Não consegui carregar essa temporada.</p>'; return; }
+    if (tk !== this.stk || !this.isOpen) return;
+    this.eps = eps;
+    this.renderList();
+  },
+  renderList() {
+    const box = $('#eps-list'); if (!box || !this.show) return;
+    const show = this.show, sh = Playlist.findShow(show), s = this.season;
+    const p = S.tv.my.progress.get(show.id), tp = S.couple ? S.tv.their.progress.get(show.id) : null;
+    const done = S.tv.my.watched.has(show.id);
+    const pn = partnerName().split(/\s+/)[0];
+    const today = new Date().toISOString().slice(0, 10);
+    box.innerHTML = this.eps.map((ep) => {
+      const url = sh ? Playlist.episodeUrl(sh, s, ep.n) : null;
+      const seen = done || (p && (s < p.season || (s === p.season && ep.n < p.episode)) && s > 0);
+      const cur = p && p.season === s && p.episode === ep.n;
+      const future = ep.air && ep.air > today;
+      const still = TMDB.img(ep.still, 'w300');
+      const meta = [`E${pad2(ep.n)}`, fmtRuntime(ep.runtime), future ? `estreia ${fmtDay(ep.air)}` : fmtDay(ep.air)].filter(Boolean).join(' · ');
+      const tags = [cur ? '<span class="ep__tag ep__tag--me">Você parou aqui</span>' : '',
+        tp && tp.season === s && tp.episode === ep.n ? `<span class="ep__tag">${esc(pn)} parou aqui</span>` : ''].join('');
+      return `<div class="ep ${seen ? 'is-seen' : ''} ${cur ? 'is-current' : ''} ${url ? 'has-link' : ''} ${future ? 'is-future' : ''}" data-s="${s}" data-e="${ep.n}">
+        <button class="ep__main" type="button" data-ep-play ${future && !url ? 'disabled' : ''} aria-label="${url ? 'Assistir' : 'Marcar onde parei:'} T${s} E${ep.n} — ${esc(ep.name)}">
+          <span class="ep__still">${still ? `<img src="${still}" alt="" loading="lazy">` : `<span class="ep__ph">E${pad2(ep.n)}</span>`}
+            ${url ? '<span class="ep__play"><i data-lucide="play"></i></span>' : ''}
+            ${seen ? '<span class="ep__seen"><i data-lucide="check"></i></span>' : ''}</span>
+          <span class="ep__txt"><span class="ep__meta">${meta}</span><b class="ep__name">${esc(ep.name)}</b>${tags ? `<span class="ep__tags">${tags}</span>` : ''}
+            ${ep.overview ? `<span class="ep__plot">${esc(ep.overview)}</span>` : ''}</span>
+        </button>
+        ${url ? `<button class="ep__mark" type="button" data-ep-mark aria-label="Marcar T${s} E${ep.n} como onde parei, sem abrir" title="Marcar como onde parei"><i data-lucide="bookmark-check"></i></button>` : ''}
+      </div>`;
+    }).join('') || '<p class="muted">Sem episódios nessa temporada.</p>';
+    icons();
+  },
+  /** atualiza marcações quando o progresso muda (inclusive vindo de outro aparelho) */
+  refresh() {
+    if (!this.isOpen || !this.show) return;
+    const r = $('#eps-resume'); if (r) { r.innerHTML = this.resumeHTML(); icons(); }
+    if (this.eps.length) this.renderList();
+  },
+  /** toque num episódio: abre o link (no mesmo toque, para o navegador não bloquear) e salva onde parou */
+  async choose(show, s, e, play, name) {
+    const sh = Playlist.findShow(show);
+    const url = play && sh ? Playlist.episodeUrl(sh, s, e) : null;
+    if (url) window.open(url, '_blank', 'noopener');
+    const epName = name || (this.show && this.show.id === show.id && this.season === s ? (this.eps.find((x) => x.n === e) || {}).name : '') || '';
+    try {
+      await Cloud.setProgress(show, s, e, epName);
+    } catch (err) { console.error(err); toast(tvSaveError(err)); return; }
+    const seasons = (show.seasons || []).filter((x) => x.n > 0);
+    const last = seasons[seasons.length - 1];
+    const finale = last && s === last.n && e >= last.count && show.status !== 'Em exibição';
+    if (finale) toast(`${url ? 'Abrindo o último episódio' : 'Último episódio'} — terminou <b>${esc(show.title)}</b>?`, { label: 'Marcar como assistida', run: () => Cloud.markWatched(show).then(() => toast(`<b>${esc(show.title)}</b> foi para “Assistidas”`)).catch((x) => toast(tvSaveError(x))) });
+    else if (url) toast(`Abrindo <b>T${s} E${e}</b> — salvei onde você parou`);
+    else if (play && sh) toast(`T${s} E${e} não está na sua playlist — marquei como onde você parou`);
+    else toast(`Marcado: você parou em <b>T${s} · E${e}</b>`);
+  },
+};
+/** séries ainda não liberadas nas regras do Firebase: explica em vez de "confira a conexão" */
+const tvSaveError = (err) => (err && err.code === 'permission-denied'
+  ? 'As séries ainda não salvam: falta publicar as regras novas do Firebase (firestore.rules).'
+  : 'Não consegui salvar. Confira a conexão.');
+
+/* =========================================================================
    FILMOGRAFIA — toque no nome do diretor ou de um ator nos detalhes
    ========================================================================= */
-function personLink(id, name, role) {
-  return `<button class="person-link" type="button" data-person="${esc(id)}" data-role="${role}">${esc(name)}</button>`;
+function personLink(id, name, role, kind = 'movie') {
+  return `<button class="person-link" type="button" data-person="${esc(id)}" data-role="${role}" data-pkind="${kind}">${esc(name)}</button>`;
 }
 
 const Filmo = {
   token: 0,
-  async open(pid, role, name) {
+  async open(pid, role, name, kind = 'movie') {
     const back = Details.current;
     const backTitle = back && registry.get(back) ? registry.get(back).title : '';
     const tk = ++this.token;
@@ -781,22 +1041,22 @@ const Filmo = {
         ${back ? `<button class="btn btn--link filmo__back" type="button" data-filmo-back="${esc(back)}"><i data-lucide="arrow-left"></i><span>${esc(backTitle || 'Voltar')}</span></button>` : ''}
         <div class="filmo__who">
           ${photo ? `<img class="filmo__photo" src="${photo}" alt="" loading="lazy">` : ''}
-          <div><p class="kicker">${role === 'director' ? 'Filmes que dirigiu' : 'Filmes em que atuou'}</p>
+          <div><p class="kicker">${kind === 'tv' ? (role === 'director' ? 'Séries que criou' : 'Séries em que atuou') : (role === 'director' ? 'Filmes que dirigiu' : 'Filmes em que atuou')}</p>
           <h2 class="invite__title">${esc(name)}</h2></div>
         </div>
       </div>`;
     Sheet.open(`<div class="filmo">${head(null)}<p class="muted"><span class="spinner"></span>Carregando filmografia…</p></div>`);
     $('#sheet .sheet__panel').scrollTop = 0;
     let P;
-    try { P = await TMDB.person(pid, role); } catch { if (tk === this.token) toast('Não consegui carregar a filmografia'); return; }
+    try { P = await TMDB.person(pid, role, kind); } catch { if (tk === this.token) toast('Não consegui carregar a filmografia'); return; }
     if (tk !== this.token || !$('#sheet-content .filmo')) return;
     Details.current = null;
     const pn = partnerName().split(/\s+/)[0];
-    const seenMe = P.movies.filter((m) => S.my.watched.has(m.id)).length;
-    const seenThem = S.couple ? P.movies.filter((m) => S.their.watched.has(m.id)).length : 0;
+    const seenMe = P.movies.filter((m) => ST(m.id).my.watched.has(m.id)).length;
+    const seenThem = S.couple ? P.movies.filter((m) => ST(m.id).their.watched.has(m.id)).length : 0;
     const items = P.movies.map((m) => {
       const mv = reg(m);
-      const me = S.my.watched.has(mv.id), them = S.couple && S.their.watched.has(mv.id);
+      const me = ST(mv.id).my.watched.has(mv.id), them = S.couple && ST(mv.id).their.watched.has(mv.id);
       const tag = me && them ? 'Vocês dois viram' : me ? 'Você viu' : them ? `${esc(pn)} viu` : '';
       return `<div class="filmo__item ${me || them ? 'is-seen' : ''}" data-id="${esc(mv.id)}">
         <button class="filmo__open" data-action="details" type="button" aria-label="Detalhes de ${esc(mv.title)}">
@@ -808,8 +1068,8 @@ const Filmo = {
       </div>`;
     }).join('');
     $('#sheet-content').innerHTML = `<div class="filmo">${head(P.photo)}
-      <p class="filmo__sum">${P.movies.length} filme${P.movies.length === 1 ? '' : 's'} · você viu <b>${seenMe}</b>${S.couple ? ` · ${esc(pn)} viu <b>${seenThem}</b>` : ''}</p>
-      ${items ? `<div class="filmo__grid">${items}</div>` : '<p class="muted">Nenhum filme encontrado.</p>'}
+      <p class="filmo__sum">${P.movies.length} ${kind === 'tv' ? 'série' : 'filme'}${P.movies.length === 1 ? '' : 's'} · você viu <b>${seenMe}</b>${S.couple ? ` · ${esc(pn)} viu <b>${seenThem}</b>` : ''}</p>
+      ${items ? `<div class="filmo__grid">${items}</div>` : `<p class="muted">Nenhum${kind === 'tv' ? 'a série encontrada' : ' filme encontrado'}.</p>`}
     </div>`;
     icons();
   },
@@ -822,7 +1082,8 @@ const Filmo = {
    AVALIAÇÃO + "ASSISTIMOS JUNTOS"
    ========================================================================= */
 function rateBlockHTML(mv) {
-  const w = S.my.watched.get(mv.id), tw = S.their.watched.get(mv.id);
+  const st = ST(mv.id);
+  const w = st.my.watched.get(mv.id), tw = st.their.watched.get(mv.id);
   const pn = partnerName().split(/\s+/)[0];
   const mine = w ? `<div class="rate-row">
       <button class="btn" data-action="rate" type="button"><i data-lucide="star"></i><span>${w.rating ? `Sua nota ${starsHTML(w.rating)}` : 'Avaliar'}</span></button>
@@ -834,15 +1095,17 @@ function rateBlockHTML(mv) {
 }
 
 async function openRating(id) {
-  const base = registry.get(id) || (S.my.watched.get(id) || {}).movie;
+  const st = ST(id);
+  const base = registry.get(id) || (st.my.watched.get(id) || st.my.progress?.get(id) || {}).movie;
   if (!base) return;
-  const w = S.my.watched.get(id) || {};
-  const tw = S.their.watched.get(id);
+  const w = st.my.watched.get(id) || {};
+  const tw = st.their.watched.get(id);
   const pn = partnerName().split(/\s+/)[0];
   let stars = w.rating || 0;
   Sheet.open(`<div class="rate" data-id="${esc(id)}">
     <p class="kicker">Sua avaliação</p>
     <h2 class="details__title fit-title" style="${titleVars(base.title)}">${esc(base.title)}</h2>
+    ${isTV(id) && !st.my.watched.has(id) ? '<p class="muted small">Ao salvar, a série vai para “Assistidas”.</p>' : ''}
     <div class="rate__stars" role="radiogroup" aria-label="Nota de 1 a 5">
       ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} estrela${n > 1 ? 's' : ''}" class="${n <= stars ? 'on' : ''}">★</button>`).join('')}
     </div>
@@ -864,8 +1127,8 @@ async function openRating(id) {
   });
   const save = async (clear) => {
     try {
-      const movie = S.my.watched.has(id) ? base : await full(id);
-      if (!S.my.watched.has(id)) await Cloud.markWatched(movie);
+      const movie = st.my.watched.has(id) ? base : await full(id);
+      if (!st.my.watched.has(id)) await Cloud.markWatched(movie);
       await Cloud.rate(id, clear ? null : stars || null, clear ? '' : $('#rate-review').value);
       const tg = $('#rate-together');
       if (tg && tg.checked !== !!w.together) await Cloud.setTogether(movie, tg.checked);
@@ -1812,7 +2075,9 @@ const Merge = {
    MINHA LISTA
    ========================================================================= */
 const MyList = {
-  tab: 'watched',
+  tabs: { movie: 'watched', tv: 'watching' }, // aba escolhida em cada tipo
+  get tab() { return this.tabs[Kind.cur]; },
+  set tab(v) { this.tabs[Kind.cur] = v; },
   q: '', sort: 'recent', genre: 'all',
   init() {
     $('#list-tabs').addEventListener('click', (e) => {
@@ -1830,10 +2095,11 @@ const MyList = {
   sorts() {
     const rated = this.tab === 'watched' || this.tab === 'partner';
     const pn = partnerName().split(/\s+/)[0];
-    const when = rated ? 'Quando viu' : 'Quando salvou';
+    const watching = this.tab === 'watching' || this.tab === 'partnerWatching';
+    const when = rated ? 'Quando viu' : watching ? 'Último episódio' : 'Quando salvou';
     return [
-      ['recent', rated ? 'Vistos por último' : 'Salvos por último', when],
-      ['oldest', rated ? 'Vistos primeiro' : 'Salvos primeiro', when],
+      ['recent', rated ? (Kind.tv ? 'Vistas por último' : 'Vistos por último') : watching ? 'Assistidas por último' : 'Salvos por último', when],
+      ['oldest', rated ? (Kind.tv ? 'Vistas primeiro' : 'Vistos primeiro') : watching ? 'Paradas há mais tempo' : 'Salvos primeiro', when],
       ...(rated ? [['rating', this.tab === 'partner' ? `Nota de ${pn}` : 'Sua nota', 'Notas']] : []),
       ['vote', 'Nota do TMDB', 'Notas'],
       ['short', 'Mais curtos', 'Duração'], ['long', 'Mais longos', 'Duração'],
@@ -1842,7 +2108,7 @@ const MyList = {
     ];
   },
   sorter() {
-    const at = (e) => e.watchedAt || e.addedAt || 0;
+    const at = (e) => e.watchedAt || e.updatedAt || e.addedAt || 0;
     const m = (e) => e.movie || {};
     const last = (v, dir) => (v == null || v === 0 ? Infinity : dir * v); // sem dado vai para o fim
     return {
@@ -1859,24 +2125,38 @@ const MyList = {
   },
   render() {
     const pn = partnerName().split(/\s+/)[0];
-    const tabs = [['watched', 'Vistos', S.my.watched.size], ['watchlist', 'Quero ver', S.my.watchlist.size]];
+    const tv = Kind.tv, K = Kind.store();
+    const tabs = tv
+      ? [['watching', 'Assistindo', K.my.progress.size], ['watched', 'Assistidas', K.my.watched.size], ['watchlist', 'Quero ver', K.my.watchlist.size]]
+      : [['watched', 'Vistos', K.my.watched.size], ['watchlist', 'Quero ver', K.my.watchlist.size]];
     if (S.couple) {
       tabs.push(
-        ['partner', `${pn} viu`, S.their.watched.size],
-        ['partnerWl', `${pn} quer ver`, S.their.watchlist.size],
-        ['couple', 'Do casal', S.coupleList.size],
+        ...(tv ? [['partnerWatching', `${pn} assiste`, K.their.progress.size]] : []),
+        ['partner', `${pn} viu`, K.their.watched.size],
+        ['partnerWl', `${pn} quer ver`, K.their.watchlist.size],
+        ['couple', 'Do casal', K.coupleList.size],
       );
     }
-    if (!tabs.some((t) => t[0] === this.tab)) this.tab = 'watched';
+    if (!tabs.some((t) => t[0] === this.tab)) this.tab = tabs[0][0];
     $('#list-tabs').innerHTML = tabs.map(([k, l, n]) => `<button class="seg__btn ${k === this.tab ? 'is-active' : ''}" data-ltab="${k}" type="button">${esc(l)} <span>${n}</span></button>`).join('');
 
-    const mins = [...S.my.watched.values()].reduce((s, e) => s + ((e.movie && e.movie.runtime) || 110), 0);
-    $('#list-stats').innerHTML = `
+    if (tv) {
+      $('#list-stats').innerHTML = `
+      <div class="stat"><b>${K.my.progress.size}</b><span>assistindo</span></div>
+      <div class="stat"><b>${K.my.watched.size}</b><span>assistidas</span></div>
+      <div class="stat"><b>${S.couple ? K.coupleList.size : K.my.watchlist.size}</b><span>${S.couple ? 'na lista do casal' : 'quero ver'}</span></div>`;
+    } else {
+      const mins = [...S.my.watched.values()].reduce((s, e) => s + ((e.movie && e.movie.runtime) || 110), 0);
+      $('#list-stats').innerHTML = `
       <div class="stat"><b>${S.my.watched.size}</b><span>vistos</span></div>
       <div class="stat"><b>${Math.round(mins / 60)}h</b><span>de tela</span></div>
       <div class="stat"><b>${S.couple ? S.coupleList.size : S.my.watchlist.size}</b><span>${S.couple ? 'na lista do casal' : 'quero ver'}</span></div>`;
+    }
 
-    const src = { watched: S.my.watched, watchlist: S.my.watchlist, partner: S.their.watched, partnerWl: S.their.watchlist, couple: S.coupleList }[this.tab];
+    const src = {
+      watching: K.my.progress, watched: K.my.watched, watchlist: K.my.watchlist,
+      partnerWatching: K.their.progress, partner: K.their.watched, partnerWl: K.their.watchlist, couple: K.coupleList,
+    }[this.tab] || new Map();
     const all = [...src.values()].filter((e) => e.movie);
     // ordenação: se a escolhida não existe nesta aba (ex.: nota em "Quero ver"), volta para a padrão
     const sorts = this.sorts();
@@ -1896,36 +2176,57 @@ const MyList = {
       .filter((e) => !q || [e.movie.title, e.movie.original, e.movie.director, e.review].some((t) => norm(t).includes(q)))
       .sort(this.sorter());
     const filtered = arr.length !== all.length;
-    $('#list-count').textContent = filtered ? `${arr.length} de ${all.length} filmes` : '';
-    const theirs = this.tab === 'partner' || this.tab === 'partnerWl';
+    $('#list-count').textContent = filtered ? `${arr.length} de ${all.length} ${tv ? 'séries' : 'filmes'}` : '';
+    const theirs = this.tab === 'partner' || this.tab === 'partnerWl' || this.tab === 'partnerWatching';
+    const watching = this.tab === 'watching' || this.tab === 'partnerWatching';
     const html = arr.map((e) => {
       const mv = reg(e.movie);
       const by = this.tab === 'couple' && e.addedBy ? ' por ' + esc(e.addedBy === S.user.uid ? myName() : partnerName()) : '';
-      const when = e.watchedAt ? `Visto ${fmtAgo(e.watchedAt)}` : `Salvo ${fmtAgo(e.addedAt)}${by}`;
+      const a = tv ? 'a' : 'o';
+      const when = watching ? `<span class="litem__ep">T${e.season} · E${e.episode}</span>${e.epName ? ` ${esc(e.epName)}` : ''} · ${fmtAgo(e.updatedAt)}`
+        : e.watchedAt ? `Vist${a} ${fmtAgo(e.watchedAt)}` : `Salv${a} ${fmtAgo(e.addedAt)}${by}`;
       let note = '';
-      if (this.tab === 'partner' && S.my.watched.has(mv.id)) note = ' · você também viu';
-      if (this.tab === 'partnerWl') {
-        if (S.my.watchlist.has(mv.id)) note = ' · <b class="match">vocês dois querem ver</b>';
-        else if (S.my.watched.has(mv.id)) note = ' · você já viu';
+      if (this.tab === 'partner' && K.my.watched.has(mv.id)) note = ' · você também viu';
+      if (this.tab === 'partnerWatching') {
+        const mine = K.my.progress.get(mv.id);
+        if (mine) note = ` · você está em T${mine.season} E${mine.episode}`;
+        else if (K.my.watched.has(mv.id)) note = ' · você já viu';
       }
-      if (this.tab === 'watchlist' && S.their.watchlist.has(mv.id)) note = ` · <b class="match">${esc(pn)} também quer ver</b>`;
+      if (this.tab === 'partnerWl') {
+        if (K.my.watchlist.has(mv.id)) note = ' · <b class="match">vocês dois querem ver</b>';
+        else if (K.my.watched.has(mv.id)) note = ' · você já viu';
+      }
+      if (this.tab === 'watchlist' && K.their.watchlist.has(mv.id)) note = ` · <b class="match">${esc(pn)} também quer ver</b>`;
+      if (this.tab === 'watching') {
+        const tp = K.their.progress.get(mv.id);
+        if (tp) note = ` · <b class="match">${esc(pn)} está em T${tp.season} E${tp.episode}</b>`;
+      }
       // estrelas, frase e selo "juntos"
       let extra = '';
       if (this.tab === 'watched' || this.tab === 'partner') {
         if (e.together) note += ' · <b class="match">juntos</b>';
         if (e.rating) extra += `<span class="litem__rate">${starsHTML(e.rating)}${e.review ? ` <q>${esc(e.review)}</q>` : ''}</span>`;
       }
-      const rm = { watched: 'unwatch', watchlist: 'unlist', couple: 'uncouple' }[this.tab];
+      const rm = { watched: 'unwatch', watchlist: 'unlist', couple: 'uncouple', watching: 'unprogress' }[this.tab];
+      // assistindo: continuar de onde parou (se o episódio estiver na playlist) e escolher episódio
+      let cont = '';
+      if (this.tab === 'watching') {
+        const sh = Playlist.findShow(mv);
+        const url = sh && Playlist.episodeUrl(sh, e.season, e.episode);
+        cont = `${url ? `<button class="btn btn--icon btn--play" data-action="continue" data-s="${e.season}" data-e="${e.episode}" type="button" aria-label="Continuar T${e.season} E${e.episode}" title="Continuar T${e.season} E${e.episode}" data-own-pop><i data-lucide="play"></i></button>` : ''}
+          <button class="btn btn--icon" data-action="episodes" type="button" aria-label="Temporadas e episódios" title="Temporadas e episódios"><i data-lucide="list-video"></i></button>`;
+      }
       // na lista do par: salvar na minha lista e mandar para a lista do casal
       const mine = theirs
-        ? `${this.tab === 'partnerWl' ? '<button class="btn btn--icon btn--wl" data-action="watchlist" type="button" aria-label="Também quero ver"><i data-lucide="bookmark"></i></button>' : ''}
+        ? `${this.tab === 'partnerWl' || this.tab === 'partnerWatching' ? '<button class="btn btn--icon btn--wl" data-action="watchlist" type="button" aria-label="Também quero ver"><i data-lucide="bookmark"></i></button>' : ''}
            <button class="btn btn--icon btn--cl" data-action="couplelist" type="button" aria-label="Lista do casal"><i data-lucide="heart"></i></button>`
         : '';
       return `<div class="litem" data-id="${esc(mv.id)}">
         ${posterHTML(mv, 'poster--litem', 'w154')}
         <div class="litem__info"><b>${esc(mv.title)}</b><small>${esc([mv.year, fmtRuntime(mv.runtime)].filter(Boolean).join(' · '))}</small><span class="litem__when">${when}${note}</span>${extra}</div>
         <div class="litem__actions">
-          ${this.tab !== 'watched' && this.tab !== 'partner' ? '<button class="btn btn--icon btn--watch" data-action="watch" type="button" aria-label="Marcar como visto"><i data-lucide="check"></i></button>' : ''}
+          ${cont}
+          ${this.tab !== 'watched' && this.tab !== 'partner' && this.tab !== 'partnerWatching' ? `<button class="btn btn--icon btn--watch" data-action="watch" type="button" aria-label="${tv ? 'Marcar série como assistida' : 'Marcar como visto'}"><i data-lucide="check"></i></button>` : ''}
           ${this.tab === 'watched' ? `<button class="btn btn--icon ${e.rating ? 'is-rated' : ''}" data-action="rate" type="button" aria-label="Avaliar"><i data-lucide="star"></i></button>` : ''}
           ${mine}
           <button class="btn btn--icon" data-action="details" type="button" aria-label="Detalhes"><i data-lucide="info"></i></button>
@@ -1933,7 +2234,15 @@ const MyList = {
         </div>
       </div>`;
     }).join('');
-    const empty = {
+    const empty = tv ? {
+      watching: 'Nenhuma série em andamento. Abra uma série e toque em “Temporadas e episódios”.',
+      watched: 'Nenhuma série assistida ainda.',
+      watchlist: 'Nenhuma série em “Quero ver”.',
+      partnerWatching: `${esc(partnerName())} não está assistindo nenhuma série agora.`,
+      partner: `${esc(partnerName())} ainda não marcou séries como assistidas.`,
+      partnerWl: `${esc(partnerName())} ainda não salvou séries em “Quero ver”.`,
+      couple: 'A lista do casal está vazia. Use o coração nos detalhes de uma série.',
+    }[this.tab] : {
       watched: 'Nenhum filme visto ainda.',
       watchlist: 'Sua lista está vazia.',
       partner: `${esc(partnerName())} ainda não marcou filmes como vistos.`,
@@ -1941,8 +2250,8 @@ const MyList = {
       couple: 'A lista do casal está vazia. Use o coração nos detalhes de um filme.',
     }[this.tab];
     $('#list-items').innerHTML = html || (all.length
-      ? `<div class="empty"><p>Nenhum filme com esse filtro.</p><button class="btn btn--sm" id="list-reset" type="button">Limpar filtros</button></div>`
-      : `<div class="empty"><p>${empty}</p><p class="muted">Explore o catálogo e marque o que já viu.</p></div>`);
+      ? `<div class="empty"><p>Nenhum${tv ? 'a série' : ' filme'} com esse filtro.</p><button class="btn btn--sm" id="list-reset" type="button">Limpar filtros</button></div>`
+      : `<div class="empty"><p>${empty}</p><p class="muted">Explore o catálogo de ${tv ? 'séries' : 'filmes'} e marque o que já viu.</p></div>`);
     const rs = $('#list-reset');
     if (rs) rs.onclick = () => { this.q = ''; this.genre = 'all'; $('#list-search').value = ''; $('#list-search-clear').hidden = true; this.render(); };
     icons(); syncActionStates();
@@ -2120,7 +2429,7 @@ const Recap = {
    ========================================================================= */
 /* ---------- playlist pessoal: "Assistir agora" ---------- */
 function addPlayButtons(root = document) {
-  const hasList = Playlist.entries.length > 0, hasSite = !!Playlist.site;
+  const hasList = Playlist.entries.length > 0 || Playlist.series.length > 0, hasSite = !!Playlist.site;
   if (!hasList && !hasSite) return;
   let added = false;
   $$('.actions', root).forEach((box) => {
@@ -2128,10 +2437,13 @@ function addPlayButtons(root = document) {
     const det = box.closest('.details'); if (det && det.querySelector('.play-block')) return; // nos detalhes já há o botão grande
     const host = box.closest('[data-id]'); if (!host) return;
     const mv = registry.get(host.dataset.id); if (!mv) return;
-    const inList = hasList && Playlist.find(mv);
+    const tv = isTV(mv.id);
+    if (tv && box.closest('.details')) return; // nos detalhes da série há o bloco "onde parei"
+    const inList = hasList && (tv ? Playlist.findShow(mv) : Playlist.find(mv));
     if (!inList && !hasSite) return;
-    const label = inList ? 'Assistir agora' : 'Assistir no meu site';
-    box.insertAdjacentHTML('afterbegin', `<button class="btn btn--icon btn--play" data-action="${inList ? 'play' : 'site'}" type="button" aria-label="${label}" title="${label}"><i data-lucide="play"></i></button>`);
+    const label = inList ? (tv ? 'Assistir episódios' : 'Assistir agora') : 'Assistir no meu site';
+    const act = inList ? (tv ? 'episodes' : 'play') : 'site';
+    box.insertAdjacentHTML('afterbegin', `<button class="btn btn--icon btn--play" data-action="${act}" type="button" aria-label="${label}" title="${label}"><i data-lucide="play"></i></button>`);
     added = true;
   });
   if (added) icons();
@@ -2155,6 +2467,9 @@ function playBlockHTML(mv) {
   return '';
 }
 function refreshDetailsPlay() {
+  const tvp = $('#sheet-content .details [data-tvprog]');
+  if (tvp) { const mv = registry.get(tvp.closest('[data-id]').dataset.id); if (mv) { tvp.outerHTML = tvProgressHTML(mv); icons(); } return; }
+  if (Episodes.isOpen) { Episodes.refresh(); return; }
   const d = $('#sheet-content .details'); if (!d || d.querySelector('.play-block')) return;
   const mv = registry.get(d.dataset.id); if (!mv) return;
   const html = playBlockHTML(mv); if (!html) return;
@@ -2167,7 +2482,7 @@ const PlaylistSync = {
   async push() {
     if (!S.user) return;
     try {
-      if (!Playlist.entries.length) { await Cloud.clearPlaylistCloud(); await Playlist.setSynced(0); return; }
+      if (!Playlist.entries.length && !Playlist.series.length) { await Cloud.clearPlaylistCloud(); await Playlist.setSynced(0); return; }
       await Playlist.setSynced(await Cloud.savePlaylistCloud(Playlist.exportCompact()));
     } catch (e) { console.warn('playlist: não sincronizou', e); toast('A playlist ficou só neste aparelho (não consegui sincronizar com a conta).'); }
   },
@@ -2177,12 +2492,12 @@ const PlaylistSync = {
     this.busy = true;
     try {
       const meta = await Cloud.playlistCloudMeta();
-      if (meta && meta.parts && (meta.updatedAt || 0) > Playlist.syncedAt) {
+      if (meta && (meta.parts || meta.sparts) && (meta.updatedAt || 0) > Playlist.syncedAt) {
         await Playlist.importCompact(await Cloud.loadPlaylistCloud(meta));
         await Playlist.setSynced(meta.updatedAt);
         addPlayButtons(); if (Details.current) refreshDetailsPlay();
         const panel = $('#pl-panel'); if (panel) { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); }
-      } else if (meta && !meta.parts && meta.site && !Playlist.site) {
+      } else if (meta && !meta.parts && !meta.sparts && meta.site && !Playlist.site) {
         await Playlist.setSite(meta.site); addPlayButtons();
       }
     } catch (e) { console.warn('playlist: não baixou da conta', e); }
@@ -2208,7 +2523,11 @@ function bookmarkletCode(url) {
     + `.then(function(x){if(!x.ok)throw new Error('API '+x.status);return x.json();}).then(function(a){if(!Array.isArray(a)||!a.length)throw new Error('API sem filmes');`
     + `return '#EXTM3U\\n'+a.map(function(v){var n=String(v.name||'').replace(/["\\r\\n]/g,' ').trim();`
     + `return '#EXTINF:-1 tvg-name="'+n+'" group-title="Filmes",'+n+'\\n'+o+'/movie/'+encodeURIComponent(U)+'/'+encodeURIComponent(W)+'/'+v.stream_id+'.'+(v.container_extension||'mp4');}).join('\\n');});};`
-    + `api().catch(function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
+    // séries: os episódios vêm da playlist completa (get.php); só as linhas de /series/ seguem para cá
+    + `var ser=function(){return m3u().then(function(x){var L=x.split(/\\r?\\n/),o2=[],inf=null;for(var i=0;i<L.length;i++){var l=L[i].trim();`
+    + `if(l.indexOf('#EXTINF')===0){inf=l;continue;}if(!l||l.charAt(0)==='#')continue;if(inf&&/\\/series\\//i.test(l))o2.push(inf,l);inf=null;}return o2.join('\\n');})`
+    + `.catch(function(e){er.push('séries: '+e.message);return '';});};`
+    + `api().then(function(x){return ser().then(function(y){return x+(y?'\\n'+y:'');});},function(e){er.push(e.message);return m3u();}).then(function(x){t=x;go();})`
     + `.catch(function(e){er.push(e.message);alert('Não consegui ler a playlist ('+er.join(' / ')+'). Se o servidor recusou (403), ele pode estar bloqueando o acesso pelo navegador.');});})();`;
   return 'javascript:' + encodeURIComponent(code);
 }
@@ -2238,12 +2557,12 @@ const PlaylistReceive = {
       let host = e.origin; try { host = new URL(e.origin).host; } catch { /* ok */ }
       if (!(await confirmBox({ title: 'Importar a playlist?', text: `Recebida de <b>${esc(host)}</b>. Ela substitui a playlist atual e fica salva na sua conta.`, ok: 'Importar' }))) { this.done = false; return; }
       try {
-        const n = await Playlist.importText(d.text, host);
+        await Playlist.importText(d.text, host);
         await Playlist.setSynced(0);
-        toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes — sincronizando com a sua conta…`);
+        toast(`Playlist importada: ${plSummary(Playlist.meta)} — sincronizando com a sua conta…`);
         $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons();
         await PlaylistSync.push();
-        if (Playlist.syncedAt) toast(`Pronto: <b>${n.toLocaleString('pt-BR')}</b> filmes na sua conta. Já pode fechar a outra aba.`);
+        if (Playlist.syncedAt) toast(`Pronto: ${plSummary(Playlist.meta)} na sua conta. Já pode fechar a outra aba.`);
       } catch (err) { toast(esc(err.message || 'Não consegui ler a playlist')); }
     });
   },
@@ -2257,12 +2576,21 @@ const PlaylistReceive = {
 PlaylistReceive.init();
 
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+/** "41.987 filmes e 1.203 séries (38.410 episódios)" */
+function plSummary(m) {
+  if (!m) return '';
+  const f = (n) => (n || 0).toLocaleString('pt-BR');
+  const films = `<b>${f(m.count)}</b> filme${m.count === 1 ? '' : 's'}`;
+  if (!m.shows) return films;
+  return `${films} · <b>${f(m.shows)}</b> série${m.shows === 1 ? '' : 's'} (${f(m.episodes)} episódios)`;
+}
 function playlistPanelHTML() {
   const m = Playlist.meta, c = Playlist.creds || {};
   return `<p class="kicker">Assistir direto</p>
     <h3 class="invite__title">Sua <em>playlist</em></h3>
-    <p class="muted small">Com a playlist, o botão <b>“Assistir agora”</b> leva direto ao <b>link do filme</b>, numa nova aba. A lista fica salva na sua conta, só para você (nem o seu par vê), e aparece sozinha nos seus outros aparelhos.</p>
-    ${m ? `<p class="pl__status"><b>${m.count.toLocaleString('pt-BR')}</b> filmes · importada ${fmtAgo(m.importedAt)} · ${Playlist.syncedAt ? 'sincronizada na sua conta' : 'só neste aparelho'}</p>` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
+    <p class="muted small">Com a playlist, o botão <b>“Assistir agora”</b> leva direto ao <b>link do filme</b> — ou do <b>episódio</b>, nas séries —, numa nova aba. A lista fica salva na sua conta, só para você (nem o seu par vê), e aparece sozinha nos seus outros aparelhos.</p>
+    ${m ? `<p class="pl__status">${plSummary(m)} · importada ${fmtAgo(m.importedAt)} · ${Playlist.syncedAt ? 'sincronizada na sua conta' : 'só neste aparelho'}</p>
+      ${!m.shows ? '<p class="pl__hint">Sem séries nesta importação. Para trazer os episódios, importe de novo (pelo link ou pelo botão de favoritos novo, arrastado outra vez).</p>' : ''}` : '<p class="pl__status">Nenhuma playlist ainda.</p>'}
     <div class="pl__link">
       <span class="pl__mask">
         <input id="pl-url" type="${Playlist.url ? 'password' : 'url'}" inputmode="url" autocomplete="off" data-lpignore="true" data-1p-ignore spellcheck="false" placeholder="Link da playlist (http://…)" value="${esc(Playlist.url || '')}">
@@ -2308,7 +2636,7 @@ function bindPlaylistPanel() {
   const refresh = () => { panel.innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); $$('.btn--play, .play-block').forEach((el) => el.remove()); addPlayButtons(); };
   const done = async (n) => {
     await Playlist.setSynced(0);
-    toast(`Playlist importada: <b>${n.toLocaleString('pt-BR')}</b> filmes — sincronizando com a sua conta…`);
+    toast(`Playlist importada: ${plSummary(Playlist.meta)} — sincronizando com a sua conta…`);
     refresh();
     await PlaylistSync.push();
     if ($('#pl-panel')) { $('#pl-panel').innerHTML = playlistPanelHTML(); icons(); bindPlaylistPanel(); }
@@ -2486,8 +2814,29 @@ function pop(e, el, opts) {
 }
 
 async function onClick(e) {
+  const ks = e.target.closest('[data-kindset]');
+  if (ks) { Kind.set(ks.dataset.kindset); return; }
+  // episódios: tudo síncrono até abrir o link
+  const epBtn = e.target.closest('[data-ep-play], [data-ep-mark], [data-ep-go]');
+  if (epBtn && Episodes.show) {
+    const row = epBtn.closest('[data-s]') || epBtn;
+    const s = +row.dataset.s, ep = +row.dataset.e;
+    Episodes.choose(Episodes.show, s, ep, !epBtn.hasAttribute('data-ep-mark'));
+    if (epBtn.hasAttribute('data-ep-go') && s !== Episodes.season) Episodes.loadSeason(s);
+    return;
+  }
+  const season = e.target.closest('[data-season]');
+  if (season && Episodes.isOpen) { Episodes.loadSeason(season.dataset.season); return; }
+  if (e.target.closest('[data-eps-back]')) { Details.open(Episodes.id); return; }
+  const cont = e.target.closest('[data-action="continue"]');
+  if (cont) {
+    const host = cont.closest('[data-id]'); const id = host && host.dataset.id;
+    const show = registry.get(id) || (S.tv.my.progress.get(id) || {}).movie;
+    if (show) { pop(e, cont, { count: 30 }); Episodes.choose(show, +cont.dataset.s, +cont.dataset.e, true, (S.tv.my.progress.get(id) || {}).epName); }
+    return;
+  }
   const person = e.target.closest('[data-person]');
-  if (person) { Filmo.open(person.dataset.person, person.dataset.role, person.textContent); return; }
+  if (person) { Filmo.open(person.dataset.person, person.dataset.role, person.textContent, person.dataset.pkind || 'movie'); return; }
   const fback = e.target.closest('[data-filmo-back]');
   if (fback) { Details.open(fback.dataset.filmoBack); return; }
   if (await Invites.handle(e)) return;
@@ -2513,8 +2862,15 @@ async function onClick(e) {
 
   try {
     if (action === 'details') { Details.open(id); return; }
+    if (action === 'episodes') { Episodes.open(id); return; }
+    if (action === 'unprogress') {
+      const t = (base || (S.tv.my.progress.get(id) || {}).movie || {}).title || 'Série';
+      await Cloud.clearProgress(id);
+      toast(`<b>${esc(t)}</b> saiu de “Assistindo”`);
+      return;
+    }
     if (action === 'site') {
-      const m = registry.get(id) || (S.my.watched.get(id) || {}).movie;
+      const m = registry.get(id) || (ST(id).my.watched.get(id) || {}).movie;
       const url = Playlist.siteFor(m);
       if (!url) { toast('Configure “Seu site de filmes” na sua conta (bolinha no canto)'); return; }
       // abre primeiro (precisa ser no mesmo toque para o navegador não bloquear), depois copia o nome
@@ -2535,8 +2891,8 @@ async function onClick(e) {
     }
     if (action === 'rate') { openRating(id); return; }
     if (action === 'together') {
-      const m = registry.get(id) || (S.my.watched.get(id) || {}).movie;
-      const on = !(S.my.watched.get(id) || {}).together;
+      const m = registry.get(id) || (ST(id).my.watched.get(id) || {}).movie;
+      const on = !(ST(id).my.watched.get(id) || {}).together;
       if (on) pop(e, btn, { count: 34 });
       await Cloud.setTogether(m, on);
       toast(on ? `Marcado como visto juntos — entrou nos vistos de ${esc(partnerName().split(/\s+/)[0])}` : 'Não é mais “juntos”');
@@ -2544,24 +2900,25 @@ async function onClick(e) {
     }
     if (action === 'trailer') { const m = await full(id); if (m.trailer) Details.playTrailer(m); else toast('Sem trailer disponível'); return; }
     if (action === 'schedule') { Agenda.openSchedule(registry.get(id) || await full(id)); return; }
+    const st = ST(id), tv = isTV(id);
     if (action === 'watch') {
-      if (S.my.watched.has(id)) { await Cloud.unmarkWatched(id); toast(`<b>${esc(base ? base.title : 'Filme')}</b> saiu dos vistos`); return; }
+      if (st.my.watched.has(id)) { await Cloud.unmarkWatched(id); toast(`<b>${esc(base ? base.title : tv ? 'Série' : 'Filme')}</b> saiu ${tv ? 'das assistidas' : 'dos vistos'}`); return; }
       pop(e, btn, { count: 40, power: 1.15 });
       const m = await full(id); // duração e direção entram no recap
       await Cloud.markWatched(m);
-      toast(`<b>${esc(m.title)}</b> entrou no seu recap`, { label: 'Avaliar', run: () => openRating(id) });
+      toast(tv ? `<b>${esc(m.title)}</b> marcada como assistida` : `<b>${esc(m.title)}</b> entrou no seu recap`, { label: 'Avaliar', run: () => openRating(id) });
       return;
     }
     if (action === 'watchlist') {
-      if (S.my.watchlist.has(id)) { await Cloud.removeWatchlist(id); toast('Saiu da sua lista'); return; }
+      if (st.my.watchlist.has(id)) { await Cloud.removeWatchlist(id); toast('Saiu da sua lista'); return; }
       pop(e, btn, { count: 28 });
       await Cloud.addWatchlist(base || await full(id));
-      toast(`<b>${esc((base || {}).title || 'Filme')}</b> está na sua lista`);
+      toast(`<b>${esc((base || {}).title || (tv ? 'Série' : 'Filme'))}</b> está na sua lista`);
       return;
     }
     if (action === 'couplelist') {
       if (!S.couple) { toast('Convide seu par para ter a lista do casal'); return; }
-      if (S.coupleList.has(id)) { await Cloud.removeCoupleList(id); toast('Saiu da lista do casal'); return; }
+      if (st.coupleList.has(id)) { await Cloud.removeCoupleList(id); toast('Saiu da lista do casal'); return; }
       pop(e, btn, { count: 34 });
       await Cloud.addCoupleList(base || await full(id));
       toast(`Na lista do casal — ${esc(partnerName())} vai ver`);
@@ -2572,7 +2929,7 @@ async function onClick(e) {
     if (action === 'uncouple') await Cloud.removeCoupleList(id);
   } catch (err) {
     console.error(err);
-    toast('Não consegui salvar. Confira a conexão.');
+    toast(isTV(id) ? tvSaveError(err) : 'Não consegui salvar. Confira a conexão.');
   }
 }
 
@@ -2620,6 +2977,7 @@ function showApp(signedIn) {
 
 function boot() {
   FXE().init && FXE().init();
+  Kind.apply();
   Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   // playlist pessoal (fica só neste aparelho)
@@ -2669,6 +3027,7 @@ function boot() {
       if (Router.current === 'merge') Casal.render();
       else if (S.couple && S.couple.match) Match.render();
     }
+    if (what === 'tvRules') toast('As séries ainda não salvam na sua conta: falta publicar as regras novas do Firebase (firestore.rules).');
     if (what === 'my') TogetherNotice.check();
     if (what === 'sessions' || what === 'couple') { Agenda.renderHome(); Agenda.remind(); }
     if (what === 'sessions' && Router.current === 'merge' && Casal.tab === 'diario') Diario.render();
@@ -2682,7 +3041,10 @@ function boot() {
       const rb = $('#sheet-content .rate-block');
       const mv = registry.get(Details.current);
       if (rb && mv) { rb.outerHTML = rateBlockHTML(mv); icons(); }
+      const tvp = $('#sheet-content [data-tvprog]');
+      if (tvp && mv) { tvp.outerHTML = tvProgressHTML(mv); icons(); }
     }
+    if (what === 'my' || what === 'their' || what === 'couple') Episodes.refresh();
     syncActionStates();
     if (Router.current === 'list') MyList.render();
     if (Router.current === 'recap' && (what === 'my' || what === 'their') && !Recap.open) Recap.renderControls();

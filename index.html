@@ -102,13 +102,17 @@
         <canvas id="popcorn-field" aria-hidden="true"></canvas>
         <div class="intro__inner">
           <div class="agenda-home" id="agenda-home" hidden></div>
+          <div data-reveal><div class="kind-seg" role="tablist" aria-label="Filmes ou séries">
+            <button class="kind-seg__btn is-active" type="button" role="tab" aria-selected="true" data-kindset="movie"><i data-lucide="clapperboard"></i><span>Filmes</span></button>
+            <button class="kind-seg__btn" type="button" role="tab" aria-selected="false" data-kindset="tv"><i data-lucide="tv"></i><span>Séries</span></button>
+          </div></div>
           <p class="kicker" data-reveal>Catálogo · sorteado para você agora</p>
-          <h1 class="intro__title" data-reveal>Filmes<br><em>para assistir</em></h1>
-          <p class="intro__lede" data-reveal>Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.</p>
+          <h1 class="intro__title" id="intro-title" data-reveal>Filmes<br><em>para assistir</em></h1>
+          <p class="intro__lede" id="intro-lede" data-reveal>Um filme por tela, em ordem aleatória. Mexa nas pipocas, role devagar e marque o que já viu.</p>
 
           <div class="finder" data-reveal>
             <label class="finder__field">
-              <span class="sr-only">Buscar filme</span>
+              <span class="sr-only" id="search-label">Buscar filme</span>
               <input id="search-input" type="search" inputmode="search" autocomplete="off" placeholder="Buscar um título — Interestelar, Batman…">
               <button id="search-clear" class="finder__clear" type="button" aria-label="Limpar busca" hidden><i data-lucide="x"></i></button>
             </label>
@@ -199,6 +203,10 @@
       <div class="page-head" data-reveal>
         <p class="kicker">Sincronizado na nuvem</p>
         <h1 class="display">Minha <em>lista</em></h1>
+        <div class="kind-seg" role="tablist" aria-label="Filmes ou séries">
+          <button class="kind-seg__btn is-active" type="button" role="tab" aria-selected="true" data-kindset="movie"><i data-lucide="clapperboard"></i><span>Filmes</span></button>
+          <button class="kind-seg__btn" type="button" role="tab" aria-selected="false" data-kindset="tv"><i data-lucide="tv"></i><span>Séries</span></button>
+        </div>
       </div>
       <div class="stats" id="list-stats"></div>
       <div class="seg seg--scroll" id="list-tabs" role="tablist"></div>

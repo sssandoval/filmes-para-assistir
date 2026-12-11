@@ -11,6 +11,23 @@ export const GENRES = {
   9648: 'Mistério', 10749: 'Romance', 878: 'Ficção científica', 10770: 'Filme de TV', 53: 'Suspense',
   10752: 'Guerra', 37: 'Faroeste',
 };
+// gêneros das séries no TMDB (são outros ids)
+export const GENRES_TV = {
+  10759: 'Ação e aventura', 16: 'Animação', 35: 'Comédia', 80: 'Crime', 99: 'Documentário', 18: 'Drama',
+  10751: 'Família', 10762: 'Infantil', 9648: 'Mistério', 10763: 'Notícias', 10764: 'Reality', 10765: 'Ficção e fantasia',
+  10766: 'Novela', 10767: 'Talk show', 10768: 'Guerra e política', 37: 'Faroeste',
+};
+export const FILTERS_TV = [
+  ['all', 'Todas'], [10759, 'Ação e aventura'], [35, 'Comédia'], [18, 'Drama'], [80, 'Crime'], [10765, 'Ficção e fantasia'],
+  [9648, 'Mistério'], [16, 'Animação'], [99, 'Documentário'], [10764, 'Reality'], [10751, 'Família'],
+];
+// séries: o id no app ganha o prefixo "tv" (o TMDB numera filmes e séries separadamente)
+export const isTV = (id) => /^tv\d+$/.test(String(id || ''));
+const tmdbId = (id) => String(id).replace(/^tv/, '');
+// talk shows, telejornais e novelas ficam fora do catálogo
+const TV_SKIP = [10767, 10763, 10766];
+const TV_STATUS = { 'Returning Series': 'Em exibição', Ended: 'Finalizada', Canceled: 'Cancelada', 'In Production': 'Em produção', Planned: 'Anunciada', Pilot: 'Piloto' };
+
 // filtros que aparecem na tela inicial
 export const FILTERS = [
   ['all', 'Todos'], [28, 'Ação'], [35, 'Comédia'], [18, 'Drama'], [53, 'Suspense'], [27, 'Terror'],
@@ -61,6 +78,28 @@ export function normalize(m) {
   };
 }
 
+/** Formato de série: mesmo jeito de um filme (title, year…), com id "tv123" e kind 'tv' */
+export function normalizeTV(m) {
+  if (!m) return null;
+  const ids = m.genre_ids || (m.genres || []).map((g) => g.id);
+  return {
+    id: 'tv' + m.id,
+    kind: 'tv',
+    title: m.name || m.title || '',
+    original: m.original_name && m.original_name !== m.name ? m.original_name : null,
+    year: m.first_air_date ? +m.first_air_date.slice(0, 4) : null,
+    overview: m.overview || '',
+    poster: m.poster_path || null,
+    backdrop: m.backdrop_path || null,
+    vote: m.vote_average ? Math.round(m.vote_average * 10) / 10 : null,
+    votes: m.vote_count || 0,
+    genreIds: ids,
+    genres: ids.map((id) => GENRES_TV[id]).filter(Boolean),
+    runtime: (m.episode_run_time && m.episode_run_time[0]) || null,
+    popularity: m.popularity || 0,
+  };
+}
+
 /** Versão enxuta para salvar no banco (sem sinopse longa) */
 export function snapshot(mv) {
   const { id, title, original, year, poster, backdrop, vote, genreIds, genres, runtime, director, directorId } = mv;
@@ -68,23 +107,30 @@ export function snapshot(mv) {
     id, title, original: original || null, year: year || null, poster: poster || null, backdrop: backdrop || null,
     vote: vote || null, genreIds: genreIds || [], genres: genres || [], runtime: runtime || null,
     director: director || null, directorId: directorId || null,
+    ...(mv.kind === 'tv' ? { kind: 'tv', nSeasons: mv.nSeasons || null, nEpisodes: mv.nEpisodes || null } : {}),
   };
 }
 
 /* ---------- feed aleatório ---------- */
 export class RandomFeed {
-  constructor(genre = 'all', exclude = new Set()) {
+  constructor(genre = 'all', exclude = new Set(), kind = 'movie') {
     this.genre = genre;
     this.exclude = exclude;
+    this.kind = kind;
+    this.path = kind === 'tv' ? '/discover/tv' : '/discover/movie';
+    this.norm = kind === 'tv' ? normalizeTV : normalize;
     this.seen = new Set();
     this.pagesLeft = null;
     this.mode = Math.random() < 0.5 ? 'popular' : 'acclaimed';
   }
   params(page) {
+    const tv = this.kind === 'tv';
     const p = {
-      page, region: 'BR', include_adult: 'false', 'vote_count.gte': this.mode === 'popular' ? 400 : 1200,
+      page, include_adult: 'false',
+      'vote_count.gte': this.mode === 'popular' ? (tv ? 150 : 400) : (tv ? 500 : 1200),
       sort_by: this.mode === 'popular' ? 'popularity.desc' : 'vote_average.desc',
     };
+    if (tv) p.without_genres = TV_SKIP.join(','); else p.region = 'BR';
     if (this.genre !== 'all') p.with_genres = this.genre;
     return p;
   }
@@ -94,7 +140,7 @@ export class RandomFeed {
     while (out.length < count && guard++ < 5) {
       if (this.pagesLeft === null) {
         // 1ª página aleatória entre as primeiras 30 só para descobrir o total
-        const first = await get('/discover/movie', this.params(1 + Math.floor(Math.random() * 30)));
+        const first = await get(this.path, this.params(1 + Math.floor(Math.random() * (this.kind === 'tv' ? 8 : 30))));
         const total = Math.min(first.total_pages || 1, 400);
         this.pagesLeft = shuffle(Array.from({ length: total }, (_, i) => i + 1));
         this.take(first.results, out);
@@ -106,28 +152,30 @@ export class RandomFeed {
         this.pagesLeft = null;
         continue;
       }
-      const data = await get('/discover/movie', this.params(this.pagesLeft.pop()));
+      const data = await get(this.path, this.params(this.pagesLeft.pop()));
       this.take(data.results, out);
     }
     return shuffle(out).slice(0, count + 4);
   }
   take(results, out) {
     (results || []).forEach((r) => {
-      const id = String(r.id);
+      const id = (this.kind === 'tv' ? 'tv' : '') + r.id;
       if (!r.poster_path || this.seen.has(id) || this.exclude.has(id)) return;
       this.seen.add(id);
-      out.push(normalize(r));
+      out.push(this.norm(r));
     });
   }
 }
 
-export async function search(q) {
-  const data = await get('/search/movie', { query: q, include_adult: 'false' });
-  return (data.results || []).filter((r) => r.poster_path).sort((a, b) => b.popularity - a.popularity).map(normalize);
+export async function search(q, kind = 'movie') {
+  const tv = kind === 'tv';
+  const data = await get(tv ? '/search/tv' : '/search/movie', { query: q, include_adult: 'false' });
+  return (data.results || []).filter((r) => r.poster_path).sort((a, b) => b.popularity - a.popularity).map(tv ? normalizeTV : normalize);
 }
 
 /** Detalhes completos: elenco, direção, palavras-chave, recomendações, onde assistir, trailer */
 export async function details(id) {
+  if (isTV(id)) return tvDetails(id);
   const d = await get(`/movie/${id}`, { append_to_response: 'credits,keywords,recommendations,similar,watch/providers,external_ids,videos' });
   const mv = normalize(d);
   const crew = (d.credits && d.credits.crew) || [];
@@ -152,19 +200,72 @@ export async function details(id) {
   mv.trailer = trailer ? `https://www.youtube.com/watch?v=${trailer.key}` : null;
   mv.recommendations = ((d.recommendations && d.recommendations.results) || []).map(normalize);
   mv.similar = ((d.similar && d.similar.results) || []).map(normalize);
+  mv.full = true;
   return mv;
+}
+
+/** Detalhes de uma série: temporadas, criação, elenco, onde assistir, trailer */
+async function tvDetails(id) {
+  const d = await get(`/tv/${tmdbId(id)}`, {
+    append_to_response: 'aggregate_credits,keywords,recommendations,similar,watch/providers,external_ids,videos',
+    include_video_language: 'pt,en,null',
+  });
+  const mv = normalizeTV(d);
+  const by = d.created_by || [];
+  mv.director = by.length ? by.map((c) => c.name).join(', ') : null;
+  mv.directorId = by.length ? by[0].id : null;
+  mv.creators = by.map((c) => ({ id: c.id, name: c.name }));
+  const cast = ((d.aggregate_credits && d.aggregate_credits.cast) || []).slice(0, 6);
+  mv.cast = cast.map((c) => c.name);
+  mv.castPeople = cast.map((c) => ({ id: c.id, name: c.name }));
+  mv.keywords = ((d.keywords && d.keywords.results) || []).map((k) => k.name);
+  mv.tagline = d.tagline || '';
+  mv.imdbId = (d.external_ids && d.external_ids.imdb_id) || null;
+  mv.status = TV_STATUS[d.status] || d.status || '';
+  mv.lastYear = d.last_air_date ? +d.last_air_date.slice(0, 4) : null;
+  mv.nSeasons = d.number_of_seasons || null;
+  mv.nEpisodes = d.number_of_episodes || null;
+  mv.networks = (d.networks || []).map((n) => n.name);
+  if (!mv.runtime && d.last_episode_to_air && d.last_episode_to_air.runtime) mv.runtime = d.last_episode_to_air.runtime;
+  mv.seasons = (d.seasons || []).filter((x) => x.episode_count > 0).map((x) => ({
+    n: x.season_number, name: x.name || `Temporada ${x.season_number}`, count: x.episode_count,
+    year: x.air_date ? +x.air_date.slice(0, 4) : null, poster: x.poster_path || null,
+  })).sort((a, b) => (a.n === 0) - (b.n === 0) || a.n - b.n); // especiais (temporada 0) por último
+  const nx = d.next_episode_to_air;
+  mv.nextEp = nx ? { s: nx.season_number, e: nx.episode_number, air: nx.air_date } : null;
+  const br = (d['watch/providers'] && d['watch/providers'].results && d['watch/providers'].results.BR) || null;
+  mv.providers = br ? { link: br.link || null, flatrate: (br.flatrate || []).map(prov), rent: (br.rent || []).map(prov), buy: (br.buy || []).map(prov) } : null;
+  const vids = ((d.videos && d.videos.results) || []).filter((v) => v.site === 'YouTube');
+  const trailer = vids.find((v) => v.type === 'Trailer' && v.iso_639_1 === 'pt') || vids.find((v) => v.type === 'Trailer') || vids[0];
+  mv.trailer = trailer ? `https://www.youtube.com/watch?v=${trailer.key}` : null;
+  mv.recommendations = ((d.recommendations && d.recommendations.results) || []).map(normalizeTV);
+  mv.similar = ((d.similar && d.similar.results) || []).map(normalizeTV);
+  mv.full = true;
+  return mv;
+}
+
+/** Episódios de uma temporada */
+export async function season(id, n) {
+  const d = await get(`/tv/${tmdbId(id)}/season/${n}`);
+  return (d.episodes || []).map((e) => ({
+    n: e.episode_number, name: e.name || `Episódio ${e.episode_number}`, overview: e.overview || '',
+    still: e.still_path || null, air: e.air_date || null, runtime: e.runtime || null, vote: e.vote_average || null,
+  }));
 }
 const prov = (p) => ({ name: p.provider_name, logo: img(p.logo_path, 'w92') });
 
 /** Filmografia de uma pessoa: como diretor(a) (role 'director') ou no elenco (role 'cast') */
-export async function person(id, role = 'cast') {
-  const d = await get(`/person/${id}`, { append_to_response: 'movie_credits' });
-  const cr = d.movie_credits || {};
-  const raw = role === 'director' ? (cr.crew || []).filter((c) => c.job === 'Director') : (cr.cast || []);
+export async function person(id, role = 'cast', kind = 'movie') {
+  const tv = kind === 'tv';
+  const d = await get(`/person/${id}`, { append_to_response: tv ? 'tv_credits' : 'movie_credits' });
+  const cr = (tv ? d.tv_credits : d.movie_credits) || {};
+  const crewJob = tv ? ['Creator'] : ['Director'];
+  let raw = role === 'director' ? (cr.crew || []).filter((c) => crewJob.includes(c.job)) : (cr.cast || []);
+  if (tv) raw = raw.filter((m) => !(m.genre_ids || []).some((g) => TV_SKIP.includes(g)));
   const seen = new Set();
   const movies = raw
-    .filter((m) => !seen.has(m.id) && seen.add(m.id) && m.release_date)
-    .map((m) => ({ ...normalize(m), character: role === 'cast' ? m.character || '' : '' }))
+    .filter((m) => !seen.has(m.id) && seen.add(m.id) && (tv ? m.first_air_date : m.release_date))
+    .map((m) => ({ ...(tv ? normalizeTV(m) : normalize(m)), character: role === 'cast' ? m.character || '' : '' }))
     .sort((a, b) => (b.year || 0) - (a.year || 0) || b.popularity - a.popularity);
   return { id: String(d.id), name: d.name || '', photo: img(d.profile_path, 'w185'), movies };
 }

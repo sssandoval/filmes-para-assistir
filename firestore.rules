@@ -54,22 +54,22 @@ service cloud.firestore {
         || (uid != me() && changed().hasOnly(['coupleId']) && (joining(uid) || partnerLeaving(uid)))
       );
 
-      // vistos, "quero ver" e a playlist privada
+      // vistos, "quero ver", séries (vistas, quero ver, assistindo) e a playlist privada
       match /{list}/{movieId} {
-        // o par só lê vistos e "quero ver"; a playlist (links e senhas) é só do dono
-        allow read: if signedIn() && (uid == me() || (isPartner(uid) && list in ['watched', 'watchlist']));
-        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist', 'playlist'];
+        // o par só lê vistos, "quero ver" e o que você está assistindo; a playlist (links e senhas) é só do dono
+        allow read: if signedIn() && (uid == me() || (isPartner(uid) && list in ['watched', 'watchlist', 'tvWatched', 'tvWatchlist', 'tvProgress']));
+        allow write: if signedIn() && uid == me() && list in ['watched', 'watchlist', 'playlist', 'tvWatched', 'tvWatchlist', 'tvProgress'];
 
         // "assistimos juntos": o par pode marcar o filme nos SEUS vistos (só isso)
-        allow create: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+        allow create: if signedIn() && uid != me() && list in ['watched', 'tvWatched'] && isPartner(uid)
           && request.resource.data.keys().hasOnly(['movie', 'watchedAt', 'together', 'addedBy'])
           && request.resource.data.together == true
           && request.resource.data.addedBy == me();
         // se você já tinha visto, o par só liga/desliga o selo "juntos"
-        allow update: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+        allow update: if signedIn() && uid != me() && list in ['watched', 'tvWatched'] && isPartner(uid)
           && changed().hasOnly(['together']);
         // desfazer: o par só apaga o que ele mesmo criou
-        allow delete: if signedIn() && uid != me() && list == 'watched' && isPartner(uid)
+        allow delete: if signedIn() && uid != me() && list in ['watched', 'tvWatched'] && isPartner(uid)
           && resource.data.addedBy == me();
       }
     }

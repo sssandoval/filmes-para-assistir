@@ -1,5 +1,6 @@
-// Playlist pessoal (.m3u) — fica SÓ neste aparelho (IndexedDB), nunca vai para o banco nem para o código.
-// Cruza os filmes da playlist com o catálogo pelo nome/ano e libera "Assistir agora".
+// Playlist pessoal (.m3u) — fica neste aparelho (IndexedDB) e na conta do dono (só ele lê).
+// Cruza os filmes e as séries da playlist com o catálogo pelo nome/ano e libera "Assistir agora".
+// Séries: cada episódio vira { temporada, episódio, link }, agrupado pelo nome da série.
 // O site não fornece conteúdo: quem escolhe e importa a fonte é o próprio usuário.
 
 const DB_NAME = 'fpa-playlist', STORE = 'kv';
@@ -52,11 +53,29 @@ function cleanRaw(raw) {
   return { title: t.trim(), year };
 }
 
+/* ---------- episódios: "Nome S01E02", "Nome S01 E02", "Nome T1 EP2", "Nome 1x02" ---------- */
+const EP_RE = [
+  /^(.*?)[\s._\-–|:]*\b[ST](\d{1,2})[\s._\-]*E[Pp]?[\s._]*(\d{1,4})\b/i,
+  /^(.*?)[\s._\-–|:]*\b(\d{1,2})x(\d{1,3})\b/i,
+  /^(.*?)[\s._\-–|:]*\bTemp(?:orada)?\.?\s*(\d{1,2})[\s._\-–|:]*Ep(?:is[óo]dio)?\.?\s*(\d{1,4})\b/i,
+];
+export function parseEpisode(name) {
+  for (const re of EP_RE) {
+    const m = String(name || '').match(re);
+    if (m && m[1].trim()) return { show: m[1].trim(), s: +m[2], e: +m[3] };
+  }
+  return null;
+}
+
 /* ---------- leitura do .m3u ---------- */
 const VIDEO_EXT = /\.(mp4|mkv|avi|m4v|mov|webm|mpg|mpeg)(\?|$)/i;
-export function parseM3U(text) {
+/** só os filmes (compatível com o formato antigo) */
+export function parseM3U(text) { return parseAll(text).movies; }
+/** filmes e episódios de séries */
+export function parseAll(text) {
   const lines = String(text || '').split(/\r?\n/);
   const out = [];
+  const shows = new Map(); // chave "nome|ano" -> { n, t, y, eps: [[temporada, episódio, link]] }
   let info = null;
   for (const raw of lines) {
     const line = raw.trim();
@@ -73,25 +92,51 @@ export function parseM3U(text) {
     const name = info ? info.name : decodeURIComponent(url.split('/').pop().replace(VIDEO_EXT, ''));
     const group = info ? info.group : '';
     info = null;
-    // só filmes: fora canais ao vivo e episódios de séries
     const isSeries = /\/series\//i.test(url) || /\bS\d{1,2}\s?E\d{1,3}\b/i.test(name) || /s[ée]ries?/i.test(group);
-    const isLive = /\/live\//i.test(url) || /\.(ts|m3u8)(\?|$)/i.test(url) && !/\/movie\//i.test(url);
+    const isLive = /\/live\//i.test(url) || /\.(ts|m3u8)(\?|$)/i.test(url) && !/\/(movie|series)\//i.test(url);
+    if (isSeries && !isLive) {
+      const ep = parseEpisode(name);
+      if (!ep) continue;
+      const { title, year } = cleanRaw(ep.show);
+      const n = normTitle(title);
+      if (n.length < 2) continue;
+      const key = n + '|' + (year || '');
+      let sh = shows.get(key);
+      if (!sh) { sh = { n, t: title.trim() || ep.show, y: year, eps: [], seen: new Set() }; shows.set(key, sh); }
+      const k = ep.s + 'x' + ep.e;
+      if (!sh.seen.has(k)) { sh.seen.add(k); sh.eps.push([ep.s, ep.e, url]); }
+      continue;
+    }
+    // filmes: fora canais ao vivo
     const isMovie = /\/movie\//i.test(url) || VIDEO_EXT.test(url) || /(filme|movie|vod)/i.test(group);
-    if (isSeries || isLive || !isMovie) continue;
+    if (isLive || !isMovie) continue;
     const { title, year } = cleanRaw(name);
     const n = normTitle(title);
     if (n.length < 2) continue;
     out.push({ n, y: year, u: url, t: name.trim() });
   }
-  return out;
+  const series = [...shows.values()].map(({ n, t, y, eps }) => ({ n, t, y, eps: eps.sort((a, b) => a[0] - b[0] || a[1] - b[1]) }));
+  return { movies: out, series };
 }
 
 /* ---------- troca de usuário/senha em links no formato /movie/USUÁRIO/SENHA/código.ext ---------- */
 const XTREAM = /^(https?:\/\/[^/]+\/(?:movie|series))\/([^/]+)\/([^/]+)\/([^/?#]+)$/i;
 
+/** junta versões da mesma série (ex.: "[L]" e dublada): o primeiro link de cada episódio vale */
+function merged(list) {
+  if (list.length === 1) return list[0];
+  const seen = new Set(), eps = [];
+  list.slice().sort((a, b) => b.eps.length - a.eps.length).forEach((sh) => sh.eps.forEach((x) => {
+    const k = x[0] + 'x' + x[1]; if (!seen.has(k)) { seen.add(k); eps.push(x); }
+  }));
+  return { ...list[0], eps: eps.sort((a, b) => a[0] - b[0] || a[1] - b[1]) };
+}
+
 export const Playlist = {
   entries: [],
   index: new Map(),
+  series: [],          // [{ n, t, y, eps: [[temporada, episódio, link]] }]
+  sindex: new Map(),
   meta: null,   // { count, importedAt, source }
   creds: null,  // { user, pass }
   ready: false,
@@ -99,6 +144,7 @@ export const Playlist = {
   async load() {
     try {
       const data = await idbGet('playlist');
+      this.setSeries((await idbGet('series')) || []);
       this.creds = (await idbGet('creds')) || null;
       this.url = (await idbGet('url')) || '';
       this.syncedAt = (await idbGet('synced')) || 0;
@@ -118,22 +164,38 @@ export const Playlist = {
     }
   },
 
-  /** importa o texto de um .m3u; devolve quantos filmes entraram */
+  setSeries(list) {
+    this.series = list || [];
+    this.sindex = new Map();
+    for (const sh of this.series) {
+      if (!this.sindex.has(sh.n)) this.sindex.set(sh.n, []);
+      this.sindex.get(sh.n).push(sh);
+    }
+  },
+  /** quantos episódios há na playlist */
+  episodeCount() { return this.series.reduce((s, sh) => s + sh.eps.length, 0); },
+
+  /** importa o texto de um .m3u; devolve quantos filmes entraram (séries ficam em meta.shows / meta.episodes) */
   async importText(text, source = 'arquivo') {
-    const entries = parseM3U(text);
-    if (!entries.length) throw new Error('Não encontrei filmes nessa playlist. Confira se é um arquivo .m3u com filmes (VOD).');
-    const meta = { count: entries.length, importedAt: Date.now(), source };
+    const { movies: entries, series } = parseAll(text);
+    if (!entries.length && !series.length) throw new Error('Não encontrei filmes nem séries nessa playlist. Confira se é um arquivo .m3u com filmes ou séries (VOD).');
+    const episodes = series.reduce((s, sh) => s + sh.eps.length, 0);
+    const meta = { count: entries.length, shows: series.length, episodes, importedAt: Date.now(), source };
     await idbSet('playlist', { entries, meta });
+    await idbSet('series', series);
     this.set(entries, meta);
+    this.setSeries(series);
     return entries.length;
   },
 
   async clear() {
     await idbSet('playlist', undefined);
+    await idbSet('series', undefined);
     await idbSet('creds', undefined);
     await idbSet('url', undefined);
     this.creds = null; this.url = null;
     this.set([], null);
+    this.setSeries([]);
   },
 
   url: null,
@@ -174,14 +236,27 @@ export const Playlist = {
     }
     const base = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
     const rows = this.entries.map((e) => (base && e.u.startsWith(base) ? [e.t, e.y || 0, e.u.slice(base.length)] : [e.t, e.y || 0, e.u, 1]));
-    return { base, json: JSON.stringify(rows), meta: this.meta, creds: this.creds, site: this.site || '' };
+    // séries: o começo do link (http://servidor/series/USUÁRIO/SENHA/) também vai uma vez só
+    const sc = new Map();
+    for (const sh of this.series.slice(0, 300)) for (const ep of sh.eps.slice(0, 5)) {
+      const m = ep[2].match(/^(https?:\/\/[^/]+\/series\/[^/]+\/[^/]+\/)/i);
+      if (m) sc.set(m[1], (sc.get(m[1]) || 0) + 1);
+    }
+    const sbase = [...sc.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+    const srows = this.series.map((sh) => [sh.t, sh.y || 0, sh.eps.map(([se, e, u]) => (sbase && u.startsWith(sbase) ? [se, e, u.slice(sbase.length)] : [se, e, u, 1]))]);
+    return { base, json: JSON.stringify(rows), sbase, sjson: srows.length ? JSON.stringify(srows) : '', meta: this.meta, creds: this.creds, site: this.site || '' };
   },
-  async importCompact({ base, json, meta, creds, site }) {
-    const rows = JSON.parse(json);
+  async importCompact({ base, json, sbase, sjson, meta, creds, site }) {
+    const rows = JSON.parse(json || '[]');
     // guarda o nome original; a chave de busca é refeita aqui
     const entries = rows.map((r) => ({ n: normTitle(cleanRaw(r[0]).title), y: r[1] || null, u: r[3] ? r[2] : base + r[2], t: r[0] }));
+    const series = sjson ? JSON.parse(sjson).map(([t, y, eps]) => ({
+      n: normTitle(t), t, y: y || null, eps: eps.map((r) => [r[0], r[1], r[3] ? r[2] : (sbase || '') + r[2]]),
+    })) : [];
     await idbSet('playlist', { entries, meta });
+    await idbSet('series', series);
     this.set(entries, meta);
+    this.setSeries(series);
     this.creds = creds || null; await idbSet('creds', this.creds || undefined);
     if (site && !this.site) await this.setSite(site);
   },
@@ -221,6 +296,31 @@ export const Playlist = {
       return noYear.length === 1 ? noYear[0] : null; // sem ano, só aceita se não houver ambiguidade
     }
     return cands[0];
+  },
+
+  /** acha a série na playlist pelo nome (pt-BR ou original) e ano de estreia (±1) */
+  findShow(show) {
+    if (!show || !this.series.length) return null;
+    const keys = [...new Set([normTitle(show.title), normTitle(show.original)].filter(Boolean))];
+    let cands = [];
+    keys.forEach((k) => { if (this.sindex.has(k)) cands = cands.concat(this.sindex.get(k)); });
+    if (!cands.length) return null;
+    const y = show.year ? +show.year : null;
+    const pick = (list) => list.slice().sort((a, b) => b.eps.length - a.eps.length)[0];
+    if (y) {
+      const near = cands.filter((c) => c.y && Math.abs(c.y - y) <= 1);
+      if (near.length) return merged(near);
+      const noYear = cands.filter((c) => !c.y);
+      if (noYear.length) return merged(noYear);
+      return null; // só versões de outro ano (outra série com o mesmo nome)
+    }
+    return merged(cands.length > 1 ? cands : [pick(cands)]);
+  },
+  /** link de um episódio (com usuário/senha atualizados) */
+  episodeUrl(sh, season, ep) {
+    if (!sh) return null;
+    const hit = sh.eps.find((x) => x[0] === +season && x[1] === +ep);
+    return hit ? this.urlFor({ u: hit[2] }) : null;
   },
 
   /** link final do filme (com usuário/senha atualizados, se informados) */
