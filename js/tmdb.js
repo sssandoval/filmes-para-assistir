@@ -219,6 +219,7 @@ async function tvDetails(id) {
   mv.cast = cast.map((c) => c.name);
   mv.castPeople = cast.map((c) => ({ id: c.id, name: c.name }));
   mv.keywords = ((d.keywords && d.keywords.results) || []).map((k) => k.name);
+  mv.keywordIds = ((d.keywords && d.keywords.results) || []).map((k) => k.id);
   mv.tagline = d.tagline || '';
   mv.imdbId = (d.external_ids && d.external_ids.imdb_id) || null;
   mv.status = TV_STATUS[d.status] || d.status || '';
@@ -270,9 +271,36 @@ export async function person(id, role = 'cast', kind = 'movie') {
   return { id: String(d.id), name: d.name || '', photo: img(d.profile_path, 'w185'), movies };
 }
 
-export async function discover(params) {
+export async function discover(params, kind = 'movie') {
+  if (kind === 'tv') {
+    const data = await get('/discover/tv', { include_adult: 'false', without_genres: TV_SKIP.join(','), ...params });
+    return (data.results || []).map(normalizeTV);
+  }
   const data = await get('/discover/movie', { include_adult: 'false', ...params });
   return (data.results || []).map(normalize);
+}
+
+/* ---------- quantas temporadas (para o catálogo) — guardado no aparelho por 7 dias ---------- */
+const NS_KEY = 'fpa_tv_nseasons';
+let nsCache = null;
+const nsLoad = () => { if (!nsCache) { try { nsCache = JSON.parse(localStorage.getItem(NS_KEY) || '{}'); } catch { nsCache = {}; } } return nsCache; };
+/** número de temporadas já conhecido (ou null) */
+export function seasonsKnown(id) {
+  const c = nsLoad()[tmdbId(id)];
+  return c && Date.now() - c[1] < 7 * 86400e3 ? c[0] : null;
+}
+export async function seasonsCount(id) {
+  const k = seasonsKnown(id);
+  if (k != null) return k;
+  const d = await get(`/tv/${tmdbId(id)}`);
+  const n = d.number_of_seasons || 0;
+  const c = nsLoad();
+  c[tmdbId(id)] = [n, Date.now()];
+  const keys = Object.keys(c);
+  if (keys.length > 800) keys.sort((a, b) => c[a][1] - c[b][1]).slice(0, keys.length - 800).forEach((x) => delete c[x]);
+  clearTimeout(nsLoad.t);
+  nsLoad.t = setTimeout(() => { try { localStorage.setItem(NS_KEY, JSON.stringify(c)); } catch { /* ok */ } }, 400);
+  return n;
 }
 
 export function shuffle(arr) {

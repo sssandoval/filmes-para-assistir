@@ -38,6 +38,9 @@ function tasteText(taste, names) {
  * @param taste { a: { loved: [títulos], disliked: [títulos] }, b: {...} } — vem das avaliações
  */
 export async function runMerge(a, b, names, exclude = new Set(), taste = null) {
+  const tv = TMDB.isTV(a.id);
+  const disc = (params) => TMDB.discover(params, tv ? 'tv' : 'movie');
+  const V = (n) => (tv ? Math.max(30, Math.round(n / 4)) : n); // séries têm bem menos votos no TMDB
   const [A, B] = await Promise.all([TMDB.details(a.id), TMDB.details(b.id)]);
 
   // ---- 1. pool de candidatos por contexto
@@ -56,13 +59,13 @@ export async function runMerge(a, b, names, exclude = new Set(), taste = null) {
   const sharedKw = A.keywordIds.filter((k) => B.keywordIds.includes(k));
   const extra = [];
   // filmes que carregam palavras-chave dos DOIS
-  if (sharedKw.length) extra.push(TMDB.discover({ with_keywords: sharedKw.slice(0, 5).join('|'), sort_by: 'vote_average.desc', 'vote_count.gte': 150 }).then((l) => add(l, 'kwBoth', 2.2)));
+  if (sharedKw.length) extra.push(disc({ with_keywords: sharedKw.slice(0, 5).join('|'), sort_by: 'vote_average.desc', 'vote_count.gte': V(150) }).then((l) => add(l, 'kwBoth', 2.2)));
   // ponte: palavras-chave de A + gênero de B e vice-versa
-  if (A.keywordIds.length && B.genreIds.length) extra.push(TMDB.discover({ with_keywords: A.keywordIds.slice(0, 6).join('|'), with_genres: B.genreIds.slice(0, 2).join('|'), sort_by: 'popularity.desc', 'vote_count.gte': 200 }).then((l) => add(l, 'bridgeAB', 1.4)));
-  if (B.keywordIds.length && A.genreIds.length) extra.push(TMDB.discover({ with_keywords: B.keywordIds.slice(0, 6).join('|'), with_genres: A.genreIds.slice(0, 2).join('|'), sort_by: 'popularity.desc', 'vote_count.gte': 200 }).then((l) => add(l, 'bridgeBA', 1.4)));
-  if (sharedGenres.length) extra.push(TMDB.discover({ with_genres: sharedGenres.join(','), sort_by: 'vote_average.desc', 'vote_count.gte': 1500, page: 1 + Math.floor(Math.random() * 3) }).then((l) => add(l, 'genres', 0.5)));
-  if (A.directorId) extra.push(TMDB.discover({ with_crew: A.directorId, sort_by: 'vote_average.desc', 'vote_count.gte': 200 }).then((l) => add(l, 'dirA', 0.7)));
-  if (B.directorId) extra.push(TMDB.discover({ with_crew: B.directorId, sort_by: 'vote_average.desc', 'vote_count.gte': 200 }).then((l) => add(l, 'dirB', 0.7)));
+  if (A.keywordIds.length && B.genreIds.length) extra.push(disc({ with_keywords: A.keywordIds.slice(0, 6).join('|'), with_genres: B.genreIds.slice(0, 2).join('|'), sort_by: 'popularity.desc', 'vote_count.gte': V(200) }).then((l) => add(l, 'bridgeAB', 1.4)));
+  if (B.keywordIds.length && A.genreIds.length) extra.push(disc({ with_keywords: B.keywordIds.slice(0, 6).join('|'), with_genres: A.genreIds.slice(0, 2).join('|'), sort_by: 'popularity.desc', 'vote_count.gte': V(200) }).then((l) => add(l, 'bridgeBA', 1.4)));
+  if (sharedGenres.length) extra.push(disc({ with_genres: sharedGenres.join(','), sort_by: 'vote_average.desc', 'vote_count.gte': V(1500), page: 1 + Math.floor(Math.random() * 3) }).then((l) => add(l, 'genres', 0.5)));
+  if (A.directorId && !tv) extra.push(disc({ with_crew: A.directorId, sort_by: 'vote_average.desc', 'vote_count.gte': V(200) }).then((l) => add(l, 'dirA', 0.7)));
+  if (B.directorId && !tv) extra.push(disc({ with_crew: B.directorId, sort_by: 'vote_average.desc', 'vote_count.gte': V(200) }).then((l) => add(l, 'dirB', 0.7)));
   await Promise.allSettled(extra);
 
   // ---- 2. ranking contextual (também é o plano B sem IA)
@@ -78,7 +81,7 @@ export async function runMerge(a, b, names, exclude = new Set(), taste = null) {
     if (fromA && fromB) s += 1.5;                      // apareceu pelos dois lados
     s += Math.max(0, ((c.m.vote || 6) - 6.2)) * 0.5;   // qualidade
     s += Math.max(0, 1 - Math.abs((c.m.year || yearMid) - yearMid) / 40) * 0.3;
-    if (c.m.votes < 300) s -= 0.6;
+    if (c.m.votes < V(300)) s -= 0.6;
     return { ...c, s };
   }).sort((x, y) => y.s - x.s);
 
@@ -88,15 +91,17 @@ export async function runMerge(a, b, names, exclude = new Set(), taste = null) {
   // ---- 3. Gemini escolhe pelo contexto e explica
   let pick = null, ai = null;
   try {
-    const prompt = `Você é um curador de cinema que ajuda um casal a escolher UM filme para assistir juntos.
-${names.a} escolheu um filme de que gosta e ${names.b} escolheu outro. Encontre, entre os CANDIDATOS, o filme que melhor une o gosto dos dois.
-Considere o CONTEXTO (temas, tom, ritmo, tipo de história, estilo da direção, sensação que o filme deixa) — não apenas o gênero.
-Evite escolher algo que agrade só um dos dois. Prefira filmes bem avaliados.
+    const W = tv ? { um: 'UMA série', o: 'a série', obra: 'série', obras: 'séries', cur: 'curador de séries de TV', vis: 'Prefira séries bem avaliadas.', ctx: 'temas, tom, ritmo, tipo de história, estilo, sensação que a série deixa' }
+      : { um: 'UM filme', o: 'o filme', obra: 'filme', obras: 'filmes', cur: 'curador de cinema', vis: 'Prefira filmes bem avaliados.', ctx: 'temas, tom, ritmo, tipo de história, estilo da direção, sensação que o filme deixa' };
+    const prompt = `Você é um ${W.cur} que ajuda um casal a escolher ${W.um} para assistir juntos.
+${names.a} escolheu ${tv ? 'uma série' : 'um filme'} de que gosta e ${names.b} escolheu ${tv ? 'outra' : 'outro'}. Encontre, entre os CANDIDATOS, ${W.o} que melhor une o gosto dos dois.
+Considere o CONTEXTO (${W.ctx}) — não apenas o gênero.
+Evite escolher algo que agrade só um dos dois. ${W.vis}
 
-FILME DE ${names.a.toUpperCase()}:
+${W.obra.toUpperCase()} DE ${names.a.toUpperCase()}:
 ${describe(A)}
 
-FILME DE ${names.b.toUpperCase()}:
+${W.obra.toUpperCase()} DE ${names.b.toUpperCase()}:
 ${describe(B)}
 ${tasteText(taste, names)}
 CANDIDATOS (id | título | ano | gêneros | nota | sinopse):
@@ -104,10 +109,10 @@ ${top.map((c) => `${c.m.id} | ${c.m.title} | ${c.m.year || ''} | ${c.m.genres.jo
 
 Responda em português do Brasil, em tom natural (sem exageros nem emojis):
 - pickId: id do candidato escolhido
-- compat: 0 a 100, quão bem esse filme une os dois gostos (seja honesto; pares muito diferentes merecem nota menor)
-- headline: uma frase curta (até 12 palavras) resumindo por que é o filme do casal
-- explanation: 3 a 4 frases citando ${names.a} e ${names.b} pelo nome e o que cada um vai reconhecer do próprio filme
-- reasons: 3 pontos curtíssimos (até 5 palavras cada) do que conecta os filmes
+- compat: 0 a 100, quão bem ${tv ? 'essa série' : 'esse filme'} une os dois gostos (seja honesto; pares muito diferentes merecem nota menor)
+- headline: uma frase curta (até 12 palavras) resumindo por que é ${tv ? 'a série' : 'o filme'} do casal
+- explanation: 3 a 4 frases citando ${names.a} e ${names.b} pelo nome e o que cada um vai reconhecer ${tv ? 'da própria série' : 'do próprio filme'}
+- reasons: 3 pontos curtíssimos (até 5 palavras cada) do que conecta ${tv ? 'as séries' : 'os filmes'}
 - alternatives: 2 ids de outros candidatos que também funcionariam`;
     ai = await askGemini(prompt, (Schema) => Schema.object({
       properties: {
@@ -153,10 +158,10 @@ function explainLocal(A, B, C, names, pick) {
   const gB = C.genres.filter((g) => B.genres.includes(g));
   const parts = [];
   parts.push(`${names.a} trouxe ${A.title} e ${names.b} trouxe ${B.title}.`);
-  if (pick.from.has('recA') && pick.from.has('recB')) parts.push(`${C.title} aparece entre as recomendações dos dois filmes ao mesmo tempo.`);
+  if (pick.from.has('recA') && pick.from.has('recB')) parts.push(`${C.title} aparece entre as recomendações ${TMDB.isTV(C.id) ? 'das duas séries' : 'dos dois filmes'} ao mesmo tempo.`);
   if (gA.length || gB.length) parts.push(`Tem ${(gA[0] || gB[0]).toLowerCase()}${gA[0] && gB[0] && gA[0] !== gB[0] ? ` e ${gB[0].toLowerCase()}` : ''}, o que conversa com as duas escolhas.`);
   if (kwA.length || kwB.length) parts.push(`Temas em comum: ${[...new Set([...kwA, ...kwB])].slice(0, 3).join(', ')}.`);
-  if (C.director && (C.director === A.director || C.director === B.director)) parts.push(`É do mesmo diretor, ${C.director}.`);
+  if (C.director && (C.director === A.director || C.director === B.director)) parts.push(TMDB.isTV(C.id) ? `Tem a mesma criação: ${C.director}.` : `É do mesmo diretor, ${C.director}.`);
   if (C.vote) parts.push(`Nota ${String(C.vote).replace('.', ',')} no TMDB.`);
   const reasons = [
     gA[0] && gB[0] ? `${gA[0]} + ${gB[0]}` : (C.genres[0] || 'Mesmo clima'),

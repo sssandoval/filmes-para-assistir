@@ -30,6 +30,12 @@ const S = Cloud.state;
 const isTV = TMDB.isTV;
 /** dados do item: filmes em S (S.my, S.their, S.coupleList), séries em S.tv (mesmo formato) */
 const ST = (id) => (isTV(id) ? S.tv : S);
+/** estado do casal (match/merge) do tipo atual: filmes no documento do casal, séries em S.tv.couple */
+const CS = () => (Kind.tv ? S.tv.couple : S.couple) || {};
+/** palavras do tipo atual (filme/série) */
+const W = () => (Kind.tv
+  ? { one: 'série', pl: 'séries', um: 'uma série', o: 'a série', Um: 'Uma série', O: 'A série', da: 'da série', no: 'na', cap: 'Série', seu: 'sua', noite: 'série da noite', escolhido: 'escolhida', nenhum: 'Nenhuma série escolhida', outro: 'outra' }
+  : { one: 'filme', pl: 'filmes', um: 'um filme', o: 'o filme', Um: 'Um filme', O: 'O filme', da: 'do filme', no: 'no', cap: 'Filme', seu: 'seu', noite: 'filme da noite', escolhido: 'escolhido', nenhum: 'Nenhum filme escolhido', outro: 'outro' });
 /** catálogo e lista mostram filmes OU séries; a escolha fica salva no aparelho */
 const Kind = {
   cur: (() => { try { return localStorage.getItem('fpa_kind') === 'tv' ? 'tv' : 'movie'; } catch { return 'movie'; } })(),
@@ -42,6 +48,7 @@ const Kind = {
     this.apply();
     Home.switchKind();
     if (Router.current === 'list') MyList.render();
+    if (Router.current === 'merge') Casal.render();
     syncActionStates();
   },
   apply() {
@@ -575,6 +582,7 @@ const Home = {
     $('#catalog-grid').insertAdjacentHTML('beforeend', list.map((m, i) => this.reelHTML(m, start + i)).join(''));
     icons();
     syncActionStates();
+    fillSeasons();
     const G = FXE().genie;
     if (G) G.setItems($$('#catalog-grid .reel'), $('#view-home'));
   },
@@ -596,6 +604,7 @@ const Home = {
               ${mv.vote ? `<div><dt>Nota</dt><dd class="gold">${fmtVote(mv.vote)}</dd></div>` : ''}
               ${mv.year ? `<div><dt>${tv ? 'Estreia' : 'Ano'}</dt><dd>${mv.year}</dd></div>` : ''}
               ${genres ? `<div><dt>Gênero</dt><dd>${esc(genres)}</dd></div>` : ''}
+              ${tv ? seasonsFact(mv) : ''}
             </dl>
             ${mv.overview ? `<p class="reel__plot">${esc(mv.overview)}</p>` : ''}
             ${actionButtons()}
@@ -625,6 +634,32 @@ const Home = {
 /* =========================================================================
    DETALHES (sheet)
    ========================================================================= */
+/* catálogo de séries: "Temporadas" vem de uma busca por série (guardada no aparelho) */
+function seasonsFact(mv) {
+  const n = mv.nSeasons || TMDB.seasonsKnown(mv.id);
+  if (n === 0) return '';
+  return `<div class="reel__ns" ${n ? '' : 'hidden'}><dt>Temporadas</dt><dd data-nseasons="${esc(mv.id)}" ${n ? 'data-done' : ''}>${n || ''}</dd></div>`;
+}
+let nsRunning = 0;
+function fillSeasons() {
+  const todo = $$('[data-nseasons]:not([data-done]):not([data-busy])');
+  todo.forEach((dd) => {
+    if (nsRunning >= 4) return;
+    nsRunning++;
+    dd.dataset.busy = '1';
+    const id = dd.dataset.nseasons;
+    TMDB.seasonsCount(id).then((n) => {
+      $$(`[data-nseasons="${id}"]`).forEach((el) => {
+        el.dataset.done = '1';
+        el.textContent = n;
+        const box = el.closest('.reel__ns'); if (box) box.hidden = !n;
+      });
+      const mv = registry.get(id); if (mv && n) mv.nSeasons = mv.nSeasons || n;
+    }).catch(() => { delete dd.dataset.busy; dd.dataset.done = '1'; })
+      .finally(() => { nsRunning--; fillSeasons(); });
+  });
+}
+
 const Sheet = {
   open(html, cls = '') {
     const sh = $('#sheet');
@@ -1177,40 +1212,52 @@ const TogetherNotice = {
 };
 
 /* conquistas: avisa quando uma nova é desbloqueada */
+/** dados das conquistas de um tipo (filmes ou séries) */
+function achArgs(kind) {
+  const tv = kind === 'tv', st = tv ? S.tv : S, cs = tv ? S.tv.couple : S.couple;
+  const vals = (m) => [...m.values()].filter((e) => e.movie);
+  return [vals(st.my.watched), vals(st.their.watched), {
+    couple: !!S.couple, kind, matchCount: (S.couple && cs && cs.matchCount) || 0,
+    myProgress: tv ? vals(S.tv.my.progress) : [], theirProgress: tv && S.couple ? vals(S.tv.their.progress) : [],
+  }];
+}
 const Ach = {
   ready: false,
-  list() {
-    const mine = [...S.my.watched.values()].filter((e) => e.movie);
-    const theirs = [...S.their.watched.values()].filter((e) => e.movie);
-    return computeAchievements(mine, theirs, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
-  },
-  key() { return `fpa_ach2_${S.user && S.user.uid}`; }, // v2: conquistas em níveis
+  KINDS: ['movie', 'tv'],
+  list(kind = 'movie') { return computeAchievements(...achArgs(kind)); },
+  key(kind = 'movie') { return kind === 'tv' ? `fpa_ach_tv_${S.user && S.user.uid}` : `fpa_ach2_${S.user && S.user.uid}`; }, // v2: conquistas em níveis
   arm() {
     this.ready = false;
     clearTimeout(this.t);
     // espera os dados chegarem para não "desbloquear" tudo de uma vez no login
     this.t = setTimeout(() => {
       if (!S.user) return;
-      let stored = null;
-      try { stored = JSON.parse(localStorage.getItem(this.key()) || 'null'); } catch { /* ok */ }
-      if (!stored) { try { localStorage.setItem(this.key(), JSON.stringify(this.list().filter((a) => a.unlocked).map((a) => a.id))); } catch { /* ok */ } }
+      this.KINDS.forEach((k) => {
+        let stored = null;
+        try { stored = JSON.parse(localStorage.getItem(this.key(k)) || 'null'); } catch { /* ok */ }
+        if (!stored) { try { localStorage.setItem(this.key(k), JSON.stringify(this.list(k).filter((a) => a.unlocked).map((a) => a.id))); } catch { /* ok */ } }
+      });
       this.ready = true;
       this.check();
     }, 4500);
   },
   check() {
     if (!this.ready || !S.user) return;
-    let stored;
-    try { stored = new Set(JSON.parse(localStorage.getItem(this.key()) || '[]')); } catch { stored = new Set(); }
-    const won = this.list().filter((a) => a.unlocked && !stored.has(a.id));
-    if (!won.length) return;
-    won.forEach((a) => stored.add(a.id));
-    try { localStorage.setItem(this.key(), JSON.stringify([...stored])); } catch { /* ok */ }
-    const a = won[won.length - 1];
+    let a = null, tvWon = false;
+    this.KINDS.forEach((k) => {
+      let stored;
+      try { stored = new Set(JSON.parse(localStorage.getItem(this.key(k)) || '[]')); } catch { stored = new Set(); }
+      const won = this.list(k).filter((x) => x.unlocked && !stored.has(x.id));
+      if (!won.length) return;
+      won.forEach((x) => stored.add(x.id));
+      try { localStorage.setItem(this.key(k), JSON.stringify([...stored])); } catch { /* ok */ }
+      a = won[won.length - 1]; tvWon = k === 'tv';
+    });
+    if (!a) return;
     const show = () => {
       // não cobre um aviso com botão (ex.: "Desfazer" do assistimos juntos)
       if ($('#toast').classList.contains('show') && $('#toast').classList.contains('has-action')) { setTimeout(show, 1500); return; }
-      toast(`Conquista desbloqueada: <b>${esc(a.title)}</b>`);
+      toast(`Conquista desbloqueada${tvWon ? ' (séries)' : ''}: <b>${esc(a.title)}</b>`);
     };
     setTimeout(show, 400);
     const P = FXE().popcorn; if (P) P.burst(innerWidth / 2, innerHeight * 0.7, { count: 50, power: 1.2, spread: 1.6, inherit: false });
@@ -1235,13 +1282,21 @@ const Casal = {
     const linked = !!S.couple;
     $('#casal-tabs').hidden = !linked;
     $$('#casal-tabs [data-ctab]').forEach((b) => b.classList.toggle('is-active', b.dataset.ctab === this.tab));
-    const heads = {
+    const tv = Kind.tv;
+    const heads = tv ? {
+      match: ['Sessão de hoje', 'Deu <em>match</em>', 'Os dois deslizam as mesmas séries, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem a próxima série do casal.'],
+      merge: ['Sessão para dois', 'Series <em>Merge</em>', 'Cada um escolhe uma série de que gosta. O merge lê enredo, temas, tom, criação e as notas que vocês deram, e acha uma terceira série que agrade ao casal.'],
+      ach: ['Progresso do casal', 'Con<em>quistas</em>', 'Conquistas das séries: terminar juntos, ver as mesmas histórias, maratonar. Cada uma tem níveis.'],
+      roleta: ['Para quando ninguém decide', 'Ro<em>leta</em>', 'Gira entre as séries da lista do casal. Parou, é essa. Sem discussão (ou quase).'],
+      diario: ['Memórias do casal', 'Di<em>ário</em>', 'As próximas sessões agendadas e as séries que vocês terminaram juntos, com as notas e frases dos dois.'],
+    } : {
       match: ['Sessão de hoje', 'Deu <em>match</em>', `Os dois deslizam os mesmos filmes, cada um no seu celular. O que os dois curtirem vira match — no fim vocês escolhem o filme da noite.`],
       merge: ['Sessão para dois', 'Movie <em>Merge</em>', 'Cada um escolhe um filme de que gosta. O merge lê enredo, temas, tom, direção e as notas que vocês deram, e acha um terceiro filme que agrade ao casal.'],
       ach: ['Progresso do casal', 'Con<em>quistas</em>', 'Cada conquista tem níveis: completou uma etapa, aparece a próxima — e o progresso continua de onde parou.'],
       roleta: ['Para quando ninguém decide', 'Ro<em>leta</em>', 'Gira entre os filmes da lista do casal. Parou, é esse. Sem discussão (ou quase).'],
       diario: ['Memórias do casal', 'Di<em>ário</em>', 'As próximas sessões agendadas e tudo o que vocês já viram juntos, com as notas e frases dos dois.'],
     };
+    const ks = $('#casal-kind'); if (ks) ks.hidden = !linked;
     const head = heads[linked ? this.tab : 'match'] || heads.match;
     $('#casal-kicker').textContent = head[0];
     $('#casal-title').innerHTML = head[1];
@@ -1309,7 +1364,7 @@ const Agenda = {
     const def = new Date(opts[0][1]);
     const local = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     Sheet.open(`<div class="sched" data-id="${esc(movie.id)}">
-      <p class="kicker">Noite de filme</p>
+      <p class="kicker">${isTV(movie.id) ? 'Noite de série' : 'Noite de filme'}</p>
       <div class="sched__movie">${posterHTML(movie, 'poster--thumb', 'w154')}<h2 class="details__title fit-title" style="${titleVars(movie.title)}">${esc(movie.title)}</h2></div>
       <div class="sched__quick">${opts.map(([l, t]) => `<button class="btn" data-sched-at="${t}" type="button">${l}</button>`).join('')}</div>
       <label class="field"><span>Ou escolha dia e hora</span><input type="datetime-local" id="sched-custom" value="${local(def)}" min="${local(now)}"></label>
@@ -1341,7 +1396,7 @@ const Agenda = {
     box.innerHTML = `<div class="agenda-card ${live ? 'is-live' : ''}" data-id="${esc(s.movie.id)}">
       ${posterHTML(s.movie, 'poster--thumb', 'w154')}
       <div class="agenda-card__info">
-        <p class="kicker">${live ? 'Sessão agora' : 'Próxima noite de filme'}</p>
+        <p class="kicker">${live ? 'Sessão agora' : isTV(s.movie.id) ? 'Próxima noite de série' : 'Próxima noite de filme'}</p>
         <b>${esc(s.movie.title)}</b>
         <span>${esc(this.whenText(s.at))} · <em data-countdown="${s.at}">${this.countdown(s.at)}</em></span>
       </div>
@@ -1379,6 +1434,13 @@ const Agenda = {
       if (s) {
         try {
           const m = await full(s.movie.id);
+          if (isTV(m.id)) {
+            // série: a sessão acaba, mas a série continua (o episódio fica salvo em "Assistindo")
+            await Cloud.cancelSession(done.dataset.agendaDone);
+            toast(`Boa sessão de <b>${esc(m.title)}</b>! Marque o episódio onde pararam`, { label: 'Episódios', run: () => Episodes.open(m.id) });
+            pop(e, done, { count: 40 });
+            return true;
+          }
           if (!S.my.watched.has(m.id)) await Cloud.markWatched(m, s.at);
           await Cloud.setTogether(m, true);
           await Cloud.cancelSession(done.dataset.agendaDone);
@@ -1435,14 +1497,15 @@ const Roleta = {
   result: null,
   COLORS: ['#d8452f', '#e0b04a', '#8fb3b0', '#b9a6c9', '#d39a7c', '#9fae7a', '#ede6d6', '#5a554b'],
   items() {
-    let l = [...S.coupleList.values()].map((e) => e.movie).filter(Boolean);
+    const st = Kind.store();
+    let l = [...st.coupleList.values()].map((e) => e.movie).filter(Boolean);
     let from = 'lista do casal';
     if (l.length < 2) {
       const seen = new Set(l.map((m) => m.id));
-      [...S.my.watchlist.values(), ...S.their.watchlist.values()].forEach((e) => { if (e.movie && !seen.has(e.movie.id)) { seen.add(e.movie.id); l.push(e.movie); } });
+      [...st.my.watchlist.values(), ...st.their.watchlist.values()].forEach((e) => { if (e.movie && !seen.has(e.movie.id)) { seen.add(e.movie.id); l.push(e.movie); } });
       from = 'lista do casal + “quero ver” dos dois';
     }
-    l = l.filter((m) => !S.my.watched.has(m.id) || !S.their.watched.has(m.id)).slice(0, 16);
+    l = l.filter((m) => !st.my.watched.has(m.id) || !st.their.watched.has(m.id)).slice(0, 16);
     l.forEach(reg);
     return { list: l, from };
   },
@@ -1450,14 +1513,15 @@ const Roleta = {
     const el = $('#roleta-app');
     const { list, from } = this.items();
     if (list.length < 2) {
-      el.innerHTML = `<div class="empty"><p>Precisa de pelo menos 2 filmes.</p><p class="muted">Adicione filmes à lista do casal (o coração nos detalhes de um filme) ou ao “quero ver”.</p></div>`;
+      const w = W();
+      el.innerHTML = `<div class="empty"><p>Precisa de pelo menos 2 ${w.pl}.</p><p class="muted">Adicione ${w.pl} à lista do casal (o coração nos detalhes ${Kind.tv ? 'de uma série' : 'de um filme'}) ou ao “quero ver”.</p></div>`;
       return;
     }
     this.list = list;
-    el.innerHTML = `<p class="muted small">${list.length} filmes · ${esc(from)}</p>
+    el.innerHTML = `<p class="muted small">${list.length} ${W().pl} · ${esc(from)}</p>
       <div class="roleta">
         <div class="roleta__pointer" aria-hidden="true"></div>
-        <canvas class="roleta__wheel" id="roleta-wheel" width="720" height="720" aria-label="Roleta com ${list.length} filmes"></canvas>
+        <canvas class="roleta__wheel" id="roleta-wheel" width="720" height="720" aria-label="Roleta com ${list.length} ${W().pl}"></canvas>
         <button class="roleta__hub" id="roleta-spin" type="button" data-own-pop>Girar</button>
       </div>
       <div class="roleta__result" id="roleta-result"></div>`;
@@ -1521,9 +1585,10 @@ const Roleta = {
       <div>
         <p class="kicker">A roleta escolheu</p>
         <h2 class="mt-done__title fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h2>
-        <p class="muted small">${esc([m.year, (m.genres || []).slice(0, 2).join(' / ')].filter(Boolean).join(' · '))}</p>
+        <p class="muted small">${esc([m.year, m.nSeasons ? `${m.nSeasons} temporada${m.nSeasons > 1 ? 's' : ''}` : '', (m.genres || []).slice(0, 2).join(' / ')].filter(Boolean).join(' · '))}</p>
         <div class="mt-done__actions">
           <button class="btn btn--primary" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar</span></button>
+          ${isTV(m.id) && Playlist.hasShow(m) ? `<button class="btn btn--watchnow" data-action="episodes" type="button"><i data-lucide="play"></i><span>Episódios</span></button>` : ''}
           <button class="btn" data-action="details" type="button"><span>Onde assistir</span></button>
           <button class="btn btn--link" id="roleta-again" type="button">Girar de novo</button>
         </div>
@@ -1548,7 +1613,8 @@ const Diario = {
     const el = $('#diario-app');
     const pn = partnerName().split(/\s+/)[0], mn = myName().split(/\s+/)[0];
     const up = Agenda.upcoming();
-    const together = [...S.my.watched.values()].filter((e) => e.together && e.movie).sort((a, b) => b.watchedAt - a.watchedAt);
+    const st = Kind.store(), tvk = Kind.tv;
+    const together = [...st.my.watched.values()].filter((e) => e.together && e.movie).sort((a, b) => b.watchedAt - a.watchedAt);
     const groups = new Map();
     together.forEach((e) => {
       const d = new Date(e.watchedAt);
@@ -1569,27 +1635,27 @@ const Diario = {
             <button class="btn btn--icon btn--danger" data-agenda-cancel="${esc(s.id)}" type="button" aria-label="Cancelar"><i data-lucide="x"></i></button>
           </div>
         </div>`; }).join('')}</div>`
-          : `<p class="muted small">Nada agendado. Use “Agendar” nos detalhes de um filme, no resultado do Match, do Merge ou da Roleta.</p>`}
+          : `<p class="muted small">Nada agendado. Use “Agendar” nos detalhes ${tvk ? 'de uma série' : 'de um filme'}, no resultado do Match, do Merge ou da Roleta.</p>`}
       </section>
       <section class="diary__sec">
-        <p class="kicker">Vistos juntos · ${together.length}</p>
+        <p class="kicker">${tvk ? 'Séries terminadas juntos' : 'Vistos juntos'} · ${together.length}</p>
         ${together.length ? [...groups.entries()].map(([month, items]) => `
           <h3 class="diary__month">${esc(month.charAt(0).toUpperCase() + month.slice(1))}</h3>
           <ol class="diary">${items.map((e) => {
-            const m = reg(e.movie), t = S.their.watched.get(m.id) || {};
+            const m = reg(e.movie), t = st.their.watched.get(m.id) || {};
             const d = new Date(e.watchedAt);
             return `<li class="diary__item" data-id="${esc(m.id)}">
               <div class="diary__date"><b>${pad2(d.getDate())}</b><span>${WEEK[d.getDay()].slice(0, 3)}</span></div>
               ${posterHTML(m, 'poster--litem', 'w154')}
               <div class="diary__body">
                 <h4>${esc(m.title)}</h4>
-                <small>${esc([m.year, fmtRuntime(m.runtime)].filter(Boolean).join(' · '))}</small>
+                <small>${esc([m.year, tvk ? (m.nSeasons ? `${m.nSeasons} temporada${m.nSeasons > 1 ? 's' : ''}` : '') : fmtRuntime(m.runtime)].filter(Boolean).join(' · '))}</small>
                 ${rate(mn, e.rating, e.review)}${rate(pn, t.rating, t.review)}
                 ${!e.rating ? '<button class="btn btn--link" data-action="rate" type="button">Dar nota</button>' : ''}
               </div>
             </li>`;
           }).join('')}</ol>`).join('')
-          : `<div class="empty"><p>O diário ainda está em branco.</p><p class="muted">Marque “Assistimos juntos” num filme visto (na avaliação ou nos detalhes) e ele aparece aqui.</p></div>`}
+          : `<div class="empty"><p>${tvk ? 'Nenhuma série terminada juntos ainda.' : 'O diário ainda está em branco.'}</p><p class="muted">Marque “Assistimos juntos” ${tvk ? 'numa série assistida' : 'num filme visto'} (na avaliação ou nos detalhes) e ${tvk ? 'ela aparece' : 'ele aparece'} aqui.</p></div>`}
       </section>`;
     icons();
   },
@@ -1602,9 +1668,7 @@ const AchView = {
   section: 'couple',
   render() {
     const el = $('#ach-app');
-    const mine = [...S.my.watched.values()].filter((e) => e.movie);
-    const theirs = [...S.their.watched.values()].filter((e) => e.movie);
-    const T = computeTracks(mine, theirs, { couple: !!S.couple, matchCount: (S.couple && S.couple.matchCount) || 0 });
+    const T = computeTracks(...achArgs(Kind.cur));
     const pn = partnerName().split(/\s+/)[0];
     const sections = [['couple', 'Do casal', T.couple], ['mine', 'Suas', T.mine], ['theirs', pn, T.theirs]];
     const all = [...T.couple, ...T.mine];
@@ -1648,7 +1712,6 @@ const AchView = {
    MATCH — os dois deslizam o mesmo baralho; o que os dois curtirem vira match
    ========================================================================= */
 const Match = {
-  genre: 'all',
   sessionId: null,
   seen: new Set(),
   primed: false,
@@ -1656,7 +1719,11 @@ const Match = {
   chosenSeen: null,
   busy: false,
 
-  m() { return S.couple && S.couple.match; },
+  genres: { movie: 'all', tv: 'all' },
+  get genre() { return this.genres[Kind.cur] || 'all'; },
+  set genre(v) { if (this.genres) this.genres[Kind.cur] = v; },
+  m() { return S.couple ? CS().match || null : null; },
+  kindOf(M) { return (M && M.kind) || Kind.cur; },
   matches(M) {
     const a = new Set((M.likes || {})[S.user.uid] || []), b = new Set((M.likes || {})[S.partnerId] || []);
     return M.deck.filter((x) => a.has(x.id) && b.has(x.id));
@@ -1702,7 +1769,7 @@ const Match = {
   progressHTML(M, pos, ms) {
     const len = M.deck.length, pp = Math.min(len, (M.pos || {})[S.partnerId] || 0);
     const pn = partnerName().split(/\s+/)[0];
-    return `<span>Filme <b>${pos + 1}</b> de ${len}</span>
+    return `<span>${W().cap} <b>${pos + 1}</b> de ${len}</span>
       <span class="mt-partner">${esc(pn)} ${pp >= len ? 'terminou' : `está no ${pp + 1}`}</span>
       <button class="mt-count ${ms.length ? 'has' : ''}" data-mt="list" type="button"><i data-lucide="heart"></i>${ms.length} match${ms.length === 1 ? '' : 'es'}</button>
       <button class="mt-endtop" data-mt="end" type="button" aria-label="Encerrar sessão" title="Encerrar sessão"><i data-lucide="x"></i><span>Encerrar</span></button>`;
@@ -1710,8 +1777,8 @@ const Match = {
 
   startHTML() {
     return `<div class="mt-start">
-      <p class="muted">Escolham um gênero (ou todos) e comecem. Os dois veem os mesmos 24 filmes: deslize para a direita ou toque no coração para curtir, para a esquerda para passar.</p>
-      <div class="chips mt-genres">${TMDB.FILTERS.map(([k, l]) => `<button class="chip-btn ${String(k) === String(this.genre) ? 'is-active' : ''}" data-mt-genre="${k}" type="button">${esc(l)}</button>`).join('')}</div>
+      <p class="muted">Escolham um gênero (ou todos) e comecem. Os dois veem ${Kind.tv ? 'as mesmas 24 séries' : 'os mesmos 24 filmes'}: deslize para a direita ou toque no coração para curtir, para a esquerda para passar.</p>
+      <div class="chips mt-genres">${(Kind.tv ? TMDB.FILTERS_TV : TMDB.FILTERS).map(([k, l]) => `<button class="chip-btn ${String(k) === String(this.genre) ? 'is-active' : ''}" data-mt-genre="${k}" type="button">${esc(l)}</button>`).join('')}</div>
       <button class="btn btn--primary btn--xl" data-mt="start" type="button" data-own-pop><i data-lucide="heart"></i><span>Começar sessão</span></button>
       <p class="muted small">Assim que um começar, a sessão aparece no celular de ${esc(partnerName())} também.</p>
     </div>`;
@@ -1761,7 +1828,7 @@ const Match = {
     return `<div class="mt-done">
       <p class="kicker">Você terminou o baralho</p>
       <h2 class="mt-done__title">${ms.length ? `${ms.length} match${ms.length === 1 ? '' : 'es'}` : 'Nenhum match ainda'}</h2>
-      <p class="muted">${waiting ? `${esc(partnerName())} ainda está no filme ${pp + 1} de ${len} — novos matches aparecem aqui sozinhos.` : ms.length ? 'Escolham o filme da noite:' : 'Os dois terminaram sem curtir o mesmo filme. Que tal outra sessão com outro gênero?'}</p>
+      <p class="muted">${waiting ? `${esc(partnerName())} ainda está ${W().no} ${W().one} ${pp + 1} de ${len} — novos matches aparecem aqui sozinhos.` : ms.length ? `Escolham ${Kind.tv ? 'a série do casal' : 'o filme da noite'}:` : `Os dois terminaram sem curtir ${Kind.tv ? 'a mesma série' : 'o mesmo filme'}. Que tal outra sessão com outro gênero?`}</p>
       <div class="litems">${this.listHTML(ms, true)}</div>
       <div class="mt-done__actions">
         <button class="btn" data-mt="new" type="button"><i data-lucide="rotate-ccw"></i><span>Nova sessão</span></button>
@@ -1773,12 +1840,13 @@ const Match = {
     const m = M.deck.find((x) => x.id === M.chosen) || registry.get(M.chosen);
     if (!m) return '';
     return `<div class="mt-chosen" data-id="${esc(m.id)}">
-      <p class="kicker">Filme da noite</p>
+      <p class="kicker">${isTV(m.id) ? 'Série do casal' : 'Filme da noite'}</p>
       ${posterHTML(m, 'mt-chosen__poster', 'w500')}
       <h2 class="mt-done__title fit-title" style="${titleVars(m.title)}">${esc(m.title)}</h2>
       <p class="muted">${esc([m.year, (m.genres || []).slice(0, 3).join(' / ')].filter(Boolean).join(' · '))} — já está na lista do casal.</p>
       <div class="mt-done__actions">
         <button class="btn btn--primary" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar</span></button>
+        ${isTV(m.id) && Playlist.hasShow(m) ? `<button class="btn btn--watchnow" data-action="episodes" type="button"><i data-lucide="play"></i><span>Episódios</span></button>` : ''}
         <button class="btn" data-action="details" type="button"><i data-lucide="tv"></i><span>Onde assistir</span></button>
         <button class="btn" data-mt="new" type="button"><i data-lucide="rotate-ccw"></i><span>Nova sessão</span></button>
       </div>
@@ -1832,7 +1900,7 @@ const Match = {
       card.style.opacity = '0';
       await new Promise((r2) => setTimeout(r2, 260));
     }
-    try { await Cloud.swipe(pos, movie.id, like); } catch { toast('Não consegui salvar. Confira a conexão.'); this.renderedPos = -1; this.render(); }
+    try { await Cloud.swipe(pos, movie.id, like, this.kindOf(M)); } catch { toast('Não consegui salvar. Confira a conexão.'); this.renderedPos = -1; this.render(); }
     this.busy = false;
   },
 
@@ -1868,7 +1936,7 @@ const Match = {
     const ms = this.matches(M);
     Sheet.open(`<div class="account">
       <p class="kicker">Matches desta sessão</p>
-      <h2 class="account__name">${ms.length ? `${ms.length} filme${ms.length === 1 ? '' : 's'} que os dois curtiram` : 'Nenhum match ainda'}</h2>
+      <h2 class="account__name">${ms.length ? `${ms.length} ${ms.length === 1 ? W().one : W().pl} que os dois curtiram` : 'Nenhum match ainda'}</h2>
       <div class="litems">${this.listHTML(ms, true)}</div>
     </div>`);
   },
@@ -1898,15 +1966,15 @@ const Match = {
       else if (act === 'start') await this.start(b);
       else if (act === 'end') {
         const ms = this.m() ? this.matches(this.m()).length : 0;
-        if (await confirmBox({ title: 'Encerrar a sessão?', text: `A sessão termina para os dois${ms ? ` e os ${ms} match${ms === 1 ? '' : 'es'} desta rodada não serão guardados` : ''}. Dá para começar outra quando quiserem.`, ok: 'Encerrar', cancel: 'Continuar deslizando', danger: true })) await Cloud.endMatch();
+        if (await confirmBox({ title: 'Encerrar a sessão?', text: `A sessão termina para os dois${ms ? ` e os ${ms} match${ms === 1 ? '' : 'es'} desta rodada não serão guardados` : ''}. Dá para começar outra quando quiserem.`, ok: 'Encerrar', cancel: 'Continuar deslizando', danger: true })) await Cloud.endMatch(this.kindOf(this.m()));
       }
-      else if (act === 'new') { await Cloud.endMatch(); }
+      else if (act === 'new') { await Cloud.endMatch(this.kindOf(this.m())); }
       else if (act === 'choose') {
         const id = b.closest('[data-id]').dataset.id;
         const m = (this.m() && this.m().deck.find((x) => x.id === id)) || registry.get(id);
         Sheet.close();
         await Cloud.chooseMatch(m);
-        toast(`<b>${esc(m.title)}</b> é o filme da noite`);
+        toast(`<b>${esc(m.title)}</b> é ${isTV(m.id) ? 'a série do casal' : 'o filme da noite'}`);
       }
     } catch (err) { console.error(err); toast('Não deu certo. Confira a conexão.'); }
     return true;
@@ -1914,13 +1982,14 @@ const Match = {
 
   async start(btn) {
     btn.disabled = true; $('span', btn).textContent = 'Embaralhando…';
-    const seen = new Set([...S.my.watched.keys(), ...S.their.watched.keys()]);
-    const feed = new TMDB.RandomFeed(this.genre, seen);
+    const kind = Kind.cur, st = Kind.store();
+    const seen = new Set([...st.my.watched.keys(), ...st.their.watched.keys()]);
+    const feed = new TMDB.RandomFeed(this.genre, seen, kind);
     let list = [];
     for (let i = 0; i < 3 && list.length < 24; i++) list = list.concat(await feed.next(16));
     const deck = list.slice(0, 24).map((m) => ({ ...TMDB.snapshot(m), overview: (m.overview || '').slice(0, 240) }));
-    if (deck.length < 5) { toast('Poucos filmes nesse gênero. Tente outro.'); btn.disabled = false; $('span', btn).textContent = 'Começar sessão'; return; }
-    await Cloud.startMatch(deck, this.genre);
+    if (deck.length < 5) { toast(`Poucos ${W().pl} nesse gênero. Tente outro.`); btn.disabled = false; $('span', btn).textContent = 'Começar sessão'; return; }
+    await Cloud.startMatch(deck, this.genre, kind);
     const P = FXE().popcorn; if (P) P.burstFromElement(btn, { count: 30 });
   },
 };
@@ -1928,7 +1997,7 @@ const Match = {
 const Merge = {
   running: false,
   shownAt: 0,
-  primed: false, // já desenhou uma vez? (para saber se um merge novo veio do par)
+  primed: {}, // por tipo: já desenhou uma vez? (para saber se um merge novo veio do par)
   tried: new Set(),
 
   render() {
@@ -1941,27 +2010,32 @@ const Merge = {
       $('.merge-slot__name', slot).textContent = name;
       const photo = uid === me ? S.profile && S.profile.photo : S.partner && S.partner.photo;
       $('.avatar', slot).innerHTML = avatarInner(photo, name);
-      $('.ac__input', slot).placeholder = `Filme ${n === 1 ? 'seu' : 'de ' + name}…`;
-      const pick = S.couple.picks && S.couple.picks[uid];
+      const w = W(), cs = CS(), picks = cs.picks || {};
+      $('.ac__input', slot).placeholder = `${w.cap} ${n === 1 ? w.seu : 'de ' + name}…`;
+      $('.ac__input', slot).setAttribute('aria-label', n === 1 ? `${w.cap === 'Série' ? 'Sua série' : 'Seu filme'}` : `${w.cap} do seu par`);
+      const pick = picks[uid];
       const stage = $('.merge-slot__stage', slot);
-      const pickId = pick ? pick.id : '';
+      const pickId = pick ? pick.id : `none-${Kind.cur}`;
       if (stage.dataset.pick !== pickId) {
         stage.dataset.pick = pickId;
         stage.innerHTML = pick ? `${posterHTML(reg(pick), 'poster--merge', 'w342')}<p class="merge-slot__title">${esc(pick.title)}<small>${esc(pick.year || '')}</small></p>`
-          : '<div class="merge-slot__empty"><span>Nenhum filme escolhido</span></div>';
+          : `<div class="merge-slot__empty"><span>${w.nenhum}</span></div>`;
       }
     });
-    const ready = slots.every(([, uid]) => S.couple.picks && S.couple.picks[uid]);
+    const cs = CS(), picks = cs.picks || {};
+    const ready = slots.every(([, uid]) => picks[uid]);
     $('#merge-btn').disabled = !ready || this.running;
-    $('#merge-hint').textContent = ready ? '' : `Cada um escolhe um filme — pode ser daqui ou do celular de ${partnerName()}.`;
-    const lm = S.couple.lastMerge;
-    if (lm && lm.at !== this.shownAt && !this.running) {
-      this.shownAt = lm.at;
-      this.renderResult(lm, this.primed && lm.by !== S.user.uid);
+    $('#merge-hint').textContent = ready ? '' : `Cada um escolhe ${W().um} — pode ser daqui ou do celular de ${partnerName()}.`;
+    const lm = cs.lastMerge, k = Kind.cur;
+    const key = lm ? `${k}:${lm.at}` : '';
+    if (lm && key !== this.shownAt && !this.running) {
+      this.shownAt = key;
+      this.renderResult(lm, this.primed[k] && lm.by !== S.user.uid, !this.primed[k]);
     } else if (!lm) {
+      this.shownAt = '';
       $('#merge-result').innerHTML = '';
     }
-    this.primed = true;
+    this.primed[k] = true;
   },
 
   init() {
@@ -1969,10 +2043,11 @@ const Merge = {
     $('#merge-btn').addEventListener('click', (e) => this.run(e));
     $('#merge-random').addEventListener('click', async (e) => {
       const P = FXE().popcorn; if (P) P.burst(e.clientX || innerWidth / 2, e.clientY || innerHeight / 2, { count: 24 });
-      const f = new TMDB.RandomFeed('all');
+      const kind = Kind.cur;
+      const f = new TMDB.RandomFeed('all', new Set(), kind);
       const l = await f.next(6);
-      await Cloud.setPick(S.user.uid, l[0]);
-      await Cloud.setPick(S.partnerId, l.find((m) => !m.genreIds.some((g) => l[0].genreIds.includes(g))) || l[1]);
+      await Cloud.setPick(S.user.uid, l[0], kind);
+      await Cloud.setPick(S.partnerId, l.find((m) => !m.genreIds.some((g) => l[0].genreIds.includes(g))) || l[1], kind);
     });
   },
 
@@ -1988,7 +2063,7 @@ const Merge = {
     const run = debounce(async (q) => {
       if (!q) { list.hidden = true; return; }
       const t = ++tok; render([], true);
-      try { const r = await TMDB.search(q); if (t === tok) render(r.slice(0, 8), false); } catch { if (t === tok) render([], false); }
+      try { const r = await TMDB.search(q, Kind.cur); if (t === tok) render(r.slice(0, 8), false); } catch { if (t === tok) render([], false); }
     }, 320);
     input.addEventListener('input', () => run(input.value.trim()));
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && items[0]) { e.preventDefault(); choose(items[0]); } if (e.key === 'Escape') list.hidden = true; });
@@ -1999,24 +2074,25 @@ const Merge = {
       reg(m);
       const P = FXE().popcorn; if (P && e) P.burst(e.clientX, e.clientY, { count: 18 });
       if (!slot.dataset.uid) return;
-      try { await Cloud.setPick(slot.dataset.uid, m); } catch { toast('Não consegui salvar a escolha'); }
+      try { await Cloud.setPick(slot.dataset.uid, m, isTV(m.id) ? 'tv' : 'movie'); } catch { toast('Não consegui salvar a escolha'); }
     };
   },
 
   async run(e) {
     if (this.running) return;
     const me = S.user.uid, pid = S.partnerId;
-    const a = S.couple.picks[me], b = S.couple.picks[pid];
+    const kind = Kind.cur, st = Kind.store(), cs = CS(), picks = cs.picks || {};
+    const a = picks[me], b = picks[pid];
     if (!a || !b) return;
-    if (a.id === b.id) { toast('Escolham filmes diferentes'); return; }
+    if (a.id === b.id) { toast(`Escolham ${kind === 'tv' ? 'séries diferentes' : 'filmes diferentes'}`); return; }
     this.running = true;
     const btn = $('#merge-btn');
-    btn.disabled = true; btn.classList.add('is-loading'); $('span', btn).textContent = 'Procurando o filme dos dois';
+    btn.disabled = true; btn.classList.add('is-loading'); $('span', btn).textContent = kind === 'tv' ? 'Procurando a série dos dois' : 'Procurando o filme dos dois';
     const P = FXE().popcorn; if (P) P.burst(e.clientX || innerWidth / 2, e.clientY || innerHeight / 2, { count: 30 });
     const again = e.currentTarget && e.currentTarget.id === 'merge-again';
     if (!again) this.tried = new Set();
-    if (S.couple.lastMerge && again) this.tried.add(S.couple.lastMerge.movie.id);
-    const exclude = new Set([...this.tried, ...[...S.my.watched.keys()].filter((id) => S.their.watched.has(id))]);
+    if (cs.lastMerge && again) this.tried.add(cs.lastMerge.movie.id);
+    const exclude = new Set([...this.tried, ...[...st.my.watched.keys()].filter((id) => st.their.watched.has(id))]);
     $('#merge-result').innerHTML = '';
     // as notas que cada um deu calibram o gosto para a IA
     const tasteOf = (map) => {
@@ -2026,7 +2102,7 @@ const Merge = {
         disliked: arr.filter((x) => x.rating <= 2).map((x) => x.movie.title),
       };
     };
-    const taste = { a: tasteOf(S.my.watched), b: tasteOf(S.their.watched) };
+    const taste = { a: tasteOf(st.my.watched), b: tasteOf(st.their.watched) };
     try {
       const [res] = await Promise.all([
         runMerge(a, b, { a: myName(), b: partnerName() }, exclude, taste),
@@ -2039,7 +2115,7 @@ const Merge = {
         compat: res.compat, headline: res.headline, explanation: res.explanation, reasons: res.reasons, ai: res.ai,
       };
       reg(res.movie);
-      await Cloud.saveMerge(payload);
+      await Cloud.saveMerge(payload, kind);
     } catch (err) {
       console.error(err);
       toast(esc(err.message || 'O merge falhou. Tente de novo.'));
@@ -2050,12 +2126,13 @@ const Merge = {
     }
   },
 
-  renderResult(r, fromPartner) {
+  renderResult(r, fromPartner, quiet = false) {
+    const tv = isTV(r.movie.id);
     const c = reg(r.movie);
     (r.alternatives || []).forEach(reg);
     const el = $('#merge-result');
     el.innerHTML = `<article class="merge-result" data-id="${esc(c.id)}">
-      <p class="merge-result__label">${fromPartner ? `${esc(partnerName())} fez um merge` : 'O filme dos dois'} · ${r.ai ? 'escolhido com Gemini' : 'escolhido pelo contexto do TMDB'}</p>
+      <p class="merge-result__label">${fromPartner ? `${esc(partnerName())} fez um merge` : tv ? 'A série dos dois' : 'O filme dos dois'} · ${r.ai ? `${tv ? 'escolhida' : 'escolhido'} com Gemini` : `${tv ? 'escolhida' : 'escolhido'} pelo contexto do TMDB`}</p>
       <div class="merge-result__flow">
         <span>${posterHTML(reg(r.a), 'poster--thumb', 'w92')}</span><i>+</i>
         <span>${posterHTML(reg(r.b), 'poster--thumb', 'w92')}</span><i>=</i>
@@ -2065,7 +2142,7 @@ const Merge = {
         ${posterHTML(c, 'poster--result', 'w500')}
         <div class="merge-result__info">
           <h2 class="merge-result__title fit-title" style="${titleVars(c.title)}">${esc(c.title)}</h2>
-          <p class="hero__meta">${c.vote ? `<span class="gold">Nota ${fmtVote(c.vote)}</span>` : ''}<span>${esc(c.year || '')}</span>${fmtRuntime(c.runtime) ? `<span>${fmtRuntime(c.runtime)}</span>` : ''}<span>${esc((c.genres || []).slice(0, 3).join(' / '))}</span></p>
+          <p class="hero__meta">${c.vote ? `<span class="gold">Nota ${fmtVote(c.vote)}</span>` : ''}<span>${esc(c.year || '')}</span>${tv ? (c.nSeasons ? `<span>${c.nSeasons} temporada${c.nSeasons > 1 ? 's' : ''}</span>` : '') : fmtRuntime(c.runtime) ? `<span>${fmtRuntime(c.runtime)}</span>` : ''}<span>${esc((c.genres || []).slice(0, 3).join(' / '))}</span></p>
           <div class="compat">
             <div class="compat__head"><span>Compatibilidade</span><b>${r.compat}%</b></div>
             <div class="compat__track"><div class="compat__fill" data-value="${r.compat}" style="width:${r.compat}%"></div></div>
@@ -2077,13 +2154,13 @@ const Merge = {
           ${r.alternatives && r.alternatives.length ? `<div class="alts"><p class="kicker">Também funcionariam</p>${r.alternatives.map((m) => `<button class="alt" data-id="${esc(m.id)}" data-action="details" type="button">${posterHTML(reg(m), 'poster--thumb', 'w92')}<span>${esc(m.title)}<small>${esc(m.year || '')}</small></span></button>`).join('')}</div>` : ''}
         </div>
       </div>
-      <div class="merge-result__more"><button class="btn" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>Agendar este filme</span></button>
+      <div class="merge-result__more">${tv && Playlist.hasShow(c) ? `<button class="btn btn--watchnow" data-action="episodes" type="button"><i data-lucide="play"></i><span>Episódios</span></button>` : ''}<button class="btn" data-action="schedule" type="button"><i data-lucide="calendar-plus"></i><span>${tv ? 'Agendar esta série' : 'Agendar este filme'}</span></button>
       <button class="btn btn--link" id="merge-again" type="button">Outra sugestão com o mesmo par</button></div>
     </article>`;
     icons(); syncActionStates();
     FXE().FX.resultIn($('.merge-result', el));
     $('#merge-again').onclick = (e) => this.run(e);
-    if (Router.current === 'merge') setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
+    if (Router.current === 'merge' && !quiet) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
   },
 };
 
@@ -3063,7 +3140,7 @@ function boot() {
       refreshInvitePanels();
       // o Match reage em qualquer aba (o "Deu match!" aparece mesmo fora da tela do casal)
       if (Router.current === 'merge') Casal.render();
-      else if (S.couple && S.couple.match) Match.render();
+      else if (S.couple && CS().match) Match.render();
     }
     if (what === 'tvRules') toast('As séries ainda não salvam na sua conta: falta publicar as regras novas do Firebase (firestore.rules).');
     if (what === 'my') TogetherNotice.check();

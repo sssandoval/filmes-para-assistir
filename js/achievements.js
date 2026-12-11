@@ -58,6 +58,53 @@ const SOLO_TRACKS = [
     tiers: [[10, 'Olho de diretor'], [30, 'Conhecedor de autores'], [60, 'Enciclopédia de diretores']] },
 ];
 
+/* ---------- séries: trilhas próprias ---------- */
+const COUPLE_TV_TRACKS = [
+  { id: 'together', name: 'Séries a dois', unit: 'séries', desc: (g) => g === 1 ? 'Terminar uma série juntos (“assistimos juntos”)' : `Terminar ${g} séries juntos`,
+    tiers: [[1, 'Primeira série a dois'], [5, 'Cinco temporadas de sofá'], [10, 'Dez séries juntos'], [20, 'Maratonistas oficiais'], [40, 'Casal de streaming']] },
+  { id: 'shared', name: 'Mesma história', unit: 'séries em comum', desc: (g) => `Os dois assistindo ou já tendo visto as mesmas ${g} séries`,
+    tiers: [[1, 'Mesma série'], [3, 'Assunto para o jantar'], [6, 'Sem spoilers em casa'], [12, 'Mesma watchlist da vida']] },
+  { id: 'genres', name: 'Exploradores de séries', unit: 'gêneros juntos', desc: (g) => `Terminar juntos séries de ${g} gêneros diferentes`,
+    tiers: [[3, 'Zapeando juntos'], [6, 'De tudo um pouco'], [10, 'Já viram de tudo']] },
+  { id: 'same', name: 'Sintonia', unit: 'notas iguais', desc: (g) => `Dar a mesma nota em ${g} séries`,
+    tiers: [[3, 'Sintonia'], [8, 'Mesma frequência'], [15, 'Uma mente só']] },
+  { id: 'opposite', name: 'Gostos opostos', unit: 'discordâncias', desc: (g) => g === 1 ? 'Discordar por 4 estrelas numa série' : `Discordar por 4 estrelas em ${g} séries`,
+    tiers: [[1, 'Gostos opostos'], [3, 'Debate garantido'], [6, 'Crítica dividida']] },
+  { id: 'match', name: 'Match de séries', unit: 'séries escolhidas', desc: (g) => g === 1 ? 'Escolher uma série numa sessão de Match' : `Escolher ${g} séries no Match`,
+    tiers: [[1, 'Deu match'], [5, 'Mestres do match'], [15, 'Match perfeito'], [30, 'Cupidos do streaming']] },
+];
+const SOLO_TV_TRACKS = [
+  { id: 'seen', name: 'Séries assistidas', unit: 'séries', desc: (g) => g === 1 ? 'Terminar a primeira série' : `${g} séries assistidas até o fim`,
+    tiers: [[1, 'Primeira série'], [5, 'Viciado em séries'], [10, 'Maratonista'], [25, 'Sem tempo para dormir'], [50, 'Enciclopédia de séries'], [100, 'Lenda do streaming']] },
+  { id: 'started', name: 'Uma de cada vez?', unit: 'séries começadas', desc: (g) => `${g} séries começadas (assistindo ou assistidas)`,
+    tiers: [[3, 'Só o primeiro episódio'], [10, 'Fila de séries'], [25, 'Muitas abas abertas'], [50, 'Controle remoto na mão']] },
+  { id: 'hours', name: 'Horas de maratona', unit: 'horas', desc: (g) => `${g} horas de séries assistidas`,
+    tiers: [[24, 'Um dia inteiro'], [100, 'Maratona séria'], [250, 'Sofá moldado'], [500, 'Meio milhar de horas'], [1000, 'Mil horas de tela']] },
+  { id: 'rated', name: 'Crítico de séries', unit: 'avaliações', desc: (g) => `${g} séries avaliadas`,
+    tiers: [[3, 'Crítico de sofá'], [10, 'Crítico de plantão'], [25, 'Voz da crítica'], [50, 'Academia de um só']] },
+  { id: 'decades', name: 'Viajante do tempo', unit: 'décadas', desc: (g) => `Séries de ${g} décadas diferentes`,
+    tiers: [[3, 'Clássicos da TV'], [5, 'Arqueólogo da TV'], [7, 'Desde a TV em preto e branco']] },
+  { id: 'creators', name: 'Fã de criadores', unit: 'criadores', desc: (g) => `Séries de ${g} criadores diferentes`,
+    tiers: [[5, 'Olho de roteirista'], [15, 'Conhecedor de criadores'], [30, 'Sala de roteiro']] },
+];
+function metricsCoupleTV(mine, theirs, opts) {
+  const base = metricsCouple(mine, theirs, opts);
+  const mineIds = new Set([...mine.map((e) => e.movie.id), ...(opts.myProgress || []).map((e) => e.movie && e.movie.id)]);
+  const theirIds = new Set([...theirs.map((e) => e.movie.id), ...(opts.theirProgress || []).map((e) => e.movie && e.movie.id)]);
+  return { ...base, shared: [...mineIds].filter((id) => id && theirIds.has(id)).length };
+}
+function metricsSoloTV(list, progress = []) {
+  const ids = new Set([...list.map((e) => e.movie.id), ...progress.map((e) => e.movie && e.movie.id).filter(Boolean)]);
+  return {
+    seen: list.length,
+    started: ids.size,
+    hours: Math.floor(list.reduce((s, e) => s + ((e.movie.nEpisodes || 10) * (e.movie.runtime || 45)), 0) / 60),
+    rated: list.filter((e) => e.rating).length,
+    decades: new Set(list.map((e) => e.movie.year && Math.floor(e.movie.year / 10)).filter(Boolean)).size,
+    creators: new Set(list.flatMap((e) => String(e.movie.director || '').split(',').map((x) => x.trim())).filter(Boolean)).size,
+  };
+}
+
 function metricsCouple(mine, theirs, opts) {
   const together = mine.filter((e) => e.together);
   const tTimes = together.map((e) => e.watchedAt);
@@ -106,15 +153,18 @@ function buildTrack(def, value, scope, owner) {
  * @returns { couple: [...], mine: [...], theirs: [...] }
  */
 export function computeTracks(mine, theirs, opts = {}) {
-  const sm = metricsSolo(mine), st = metricsSolo(theirs);
+  const tv = opts.kind === 'tv';
+  const SOLO = tv ? SOLO_TV_TRACKS : SOLO_TRACKS, COUPLE = tv ? COUPLE_TV_TRACKS : COUPLE_TRACKS;
+  const sm = tv ? metricsSoloTV(mine, opts.myProgress) : metricsSolo(mine);
+  const st = tv ? metricsSoloTV(theirs, opts.theirProgress) : metricsSolo(theirs);
   const out = {
-    mine: SOLO_TRACKS.map((d) => buildTrack(d, sm[d.id], 'solo', 'me')),
-    theirs: opts.couple ? SOLO_TRACKS.map((d) => buildTrack(d, st[d.id], 'solo', 'partner')) : [],
+    mine: SOLO.map((d) => buildTrack(d, sm[d.id], 'solo', 'me')),
+    theirs: opts.couple ? SOLO.map((d) => buildTrack(d, st[d.id], 'solo', 'partner')) : [],
     couple: [],
   };
   if (opts.couple) {
-    const cm = metricsCouple(mine, theirs, opts);
-    out.couple = COUPLE_TRACKS.map((d) => buildTrack(d, cm[d.id], 'couple', 'both'));
+    const cm = tv ? metricsCoupleTV(mine, theirs, opts) : metricsCouple(mine, theirs, opts);
+    out.couple = COUPLE.map((d) => buildTrack(d, cm[d.id], 'couple', 'both'));
   }
   return out;
 }
@@ -126,10 +176,11 @@ export function computeTracks(mine, theirs, opts = {}) {
  */
 export function computeAchievements(mine, theirs, opts = {}) {
   const t = computeTracks(mine, theirs, opts);
+  const pre = opts.kind === 'tv' ? 'tv-' : '';
   const out = [];
   [...t.mine, ...t.couple].forEach((tr) => {
-    tr.done.forEach((d) => out.push({ id: `${tr.id}-${d.goal}`, scope: tr.scope, title: d.title, desc: d.desc, unlocked: true, progress: [d.goal, d.goal] }));
-    if (tr.current) out.push({ id: `${tr.id}-${tr.current.goal}`, scope: tr.scope, title: tr.current.title, desc: tr.current.desc, unlocked: false, progress: [tr.value, tr.current.goal], from: tr.prev });
+    tr.done.forEach((d) => out.push({ id: `${pre}${tr.id}-${d.goal}`, scope: tr.scope, title: d.title, desc: d.desc, unlocked: true, progress: [d.goal, d.goal] }));
+    if (tr.current) out.push({ id: `${pre}${tr.id}-${tr.current.goal}`, scope: tr.scope, title: tr.current.title, desc: tr.current.desc, unlocked: false, progress: [tr.value, tr.current.goal], from: tr.prev });
   });
   return out;
 }

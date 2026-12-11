@@ -1733,3 +1733,4 @@ html.home-locked body { overscroll-behavior: none; }
 @media (min-width: 900px) {
   .ep__still { width: 168px; }
 }
+.kind-seg[hidden] { display: none; }

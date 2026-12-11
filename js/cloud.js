@@ -48,6 +48,8 @@ export const state = {
     my: { watched: new Map(), watchlist: new Map(), progress: new Map() },
     their: { watched: new Map(), watchlist: new Map(), progress: new Map() },
     coupleList: new Map(),
+    // match/merge das séries do casal (couples/{cid}/tvState/main): picks, lastMerge, match, matchCount
+    couple: { picks: {}, lastMerge: null, match: null, matchCount: 0 },
   },
 };
 /** coleções do Firestore de cada lista (séries têm as suas) */
@@ -85,7 +87,7 @@ onAuthStateChanged(auth, async (user) => {
   state.my = { watched: new Map(), watchlist: new Map() };
   state.their = { watched: new Map(), watchlist: new Map() };
   state.coupleList = new Map();
-  state.tv = { my: freshTV(), their: freshTV(), coupleList: new Map() };
+  state.tv = { my: freshTV(), their: freshTV(), coupleList: new Map(), couple: freshTVCouple() };
 
   if (!user) { state.ready = true; emit('auth'); return; }
   authPending = true;
@@ -121,6 +123,8 @@ onAuthStateChanged(auth, async (user) => {
     onSnapshot(collection(db, 'users', user.uid, TV_COL[list]), (s) => { state.tv.my[list] = mapFrom(s); emit('my'); }, tvDenied)));
 });
 
+const freshTVCouple = () => ({ picks: {}, lastMerge: null, match: null, matchCount: 0 });
+const tvStateRef = (cid) => doc(db, 'couples', cid, 'tvState', 'main');
 function watchCouple(cid) {
   off(unsubs.couple); off(unsubs.partner); off(unsubs.coupleList); off(unsubs.sessions);
   unsubs.couple = null; unsubs.partner = []; unsubs.coupleList = null; unsubs.sessions = null;
@@ -129,6 +133,7 @@ function watchCouple(cid) {
   state.their = { watched: new Map(), watchlist: new Map() };
   state.coupleList = new Map();
   state.tv.their = freshTV(); state.tv.coupleList = new Map();
+  state.tv.couple = freshTVCouple();
   if (!cid) { emit('couple'); return; }
 
   unsubs.couple = onSnapshot(doc(db, 'couples', cid), (s) => {
@@ -154,7 +159,12 @@ function watchCouple(cid) {
   const offTV = onSnapshot(collection(db, 'couples', cid, 'tvWatchlist'), (s) => {
     state.tv.coupleList = mapFrom(s); emit('coupleList');
   }, () => {});
-  unsubs.coupleList = [offMovies, offTV];
+  const offTVState = onSnapshot(tvStateRef(cid), (s) => {
+    state.tv.couple = { ...freshTVCouple(), ...(s.exists() ? s.data() : {}) };
+    if (!state.tv.couple.picks) state.tv.couple.picks = {};
+    emit('couple');
+  }, () => {});
+  unsubs.coupleList = [offMovies, offTV, offTVState];
   unsubs.sessions = onSnapshot(collection(db, 'couples', cid, 'sessions'), (s) => {
     state.sessions = mapFrom(s); emit('sessions');
   }, () => {});
@@ -391,46 +401,59 @@ export const cancelSession = (id) => deleteDoc(doc(db, 'couples', state.couple.i
 
 /* ---------- Match (sessão de hoje): os dois deslizam o mesmo baralho ---------- */
 const coupleRef = () => doc(db, 'couples', state.couple.id);
-export async function startMatch(deck, genre) {
+// filmes: campos no documento do casal; séries: documento próprio (couples/{cid}/tvState/main)
+const kindRef = (kind) => (kind === 'tv' ? tvStateRef(state.couple.id) : coupleRef());
+const kindState = (kind) => (kind === 'tv' ? state.tv.couple : state.couple);
+/** grava campos inteiros (substitui o valor) criando o documento das séries se ainda não existir */
+async function putFields(kind, data) {
+  if (kind === 'tv') await setDoc(kindRef(kind), data, { mergeFields: Object.keys(data) });
+  else await updateDoc(kindRef(kind), data);
+}
+export async function startMatch(deck, genre, kind = 'movie') {
   if (!state.couple) return;
   const id = Date.now().toString(36);
   const [a, b] = state.couple.members;
-  await updateDoc(coupleRef(), {
+  await putFields(kind, {
     match: {
-      id, genre: String(genre || 'all'), startedBy: state.user.uid, startedAt: Date.now(),
+      id, kind, genre: String(genre || 'all'), startedBy: state.user.uid, startedAt: Date.now(),
       deck, likes: { [a]: [], [b]: [] }, pos: { [a]: 0, [b]: 0 }, chosen: null, chosenAt: null,
     },
     updatedAt: Date.now(),
   });
 }
-export async function swipe(index, movieId, like) {
-  if (!state.couple || !state.couple.match) return;
+export async function swipe(index, movieId, like, kind = 'movie') {
+  const ks = state.couple && kindState(kind);
+  if (!ks || !ks.match) return;
   const me = state.user.uid;
   const patch = { [`match.pos.${me}`]: index + 1, updatedAt: Date.now() };
   if (like) patch[`match.likes.${me}`] = arrayUnion(movieId);
-  await updateDoc(coupleRef(), patch);
+  await updateDoc(kindRef(kind), patch);
 }
 export async function chooseMatch(movie) {
-  if (!state.couple || !state.couple.match) return;
-  await updateDoc(coupleRef(), {
+  const kind = isTV(movie.id) ? 'tv' : 'movie';
+  const ks = state.couple && kindState(kind);
+  if (!ks || !ks.match) return;
+  await updateDoc(kindRef(kind), {
     'match.chosen': movie.id, 'match.chosenAt': Date.now(), matchCount: increment(1), updatedAt: Date.now(),
   });
   await addCoupleList(movie).catch(() => {});
 }
-export async function endMatch() {
+export async function endMatch(kind = 'movie') {
   if (!state.couple) return;
-  await updateDoc(coupleRef(), { match: null, updatedAt: Date.now() });
+  await putFields(kind, { match: null, updatedAt: Date.now() });
 }
 
 /* ---------- merge compartilhado ---------- */
-export async function setPick(uid, movie) {
+export async function setPick(uid, movie, kind = 'movie') {
   if (!state.couple) return;
-  await updateDoc(doc(db, 'couples', state.couple.id), { [`picks.${uid}`]: movie ? snapshot(movie) : null, updatedAt: Date.now() });
+  const val = movie ? snapshot(movie) : null;
+  if (kind === 'tv') await setDoc(kindRef(kind), { picks: { [uid]: val }, updatedAt: Date.now() }, { merge: true });
+  else await updateDoc(coupleRef(), { [`picks.${uid}`]: val, updatedAt: Date.now() });
 }
-export async function saveMerge(result) {
+export async function saveMerge(result, kind = 'movie') {
   if (!state.couple) return;
-  const lastMerge = { ...result, by: state.user.uid, at: Date.now() };
-  await updateDoc(doc(db, 'couples', state.couple.id), { lastMerge, updatedAt: Date.now() });
+  const lastMerge = { ...result, kind, by: state.user.uid, at: Date.now() };
+  await putFields(kind, { lastMerge, updatedAt: Date.now() });
   addDoc(collection(db, 'couples', state.couple.id, 'merges'), lastMerge).catch(() => {});
 }
 
