@@ -689,23 +689,33 @@ const ContStrip = {
       const show = p.movie;
       if (!registry.get(show.id)) reg(show);
       const nx = this.nextOf(show, p);
-      if (nx === undefined && !this.done.has(show.id)) this.resolve(show);
-      const loading = nx === undefined && !this.done.has(show.id);
+      const sh = Playlist.findShow(show);
+      // série da playlist pela API ainda sem episódios carregados, ou próximo episódio desconhecido: busca e redesenha
+      const needPl = !sh && Playlist.hasShow(show);
+      if ((nx === undefined || needPl) && !this.done.has(show.id)) this.resolve(show);
+      const loading = (nx === undefined || needPl) && !this.done.has(show.id);
       const tp = S.couple ? S.tv.their.progress.get(show.id) : null;
-      let act;
-      if (nx && nx.url) {
-        act = `<button class="btn btn--sm btn--watchnow" data-action="continue" data-s="${nx.s}" data-e="${nx.e}" type="button" data-own-pop><i data-lucide="play"></i><span>T${nx.s} E${nx.e}</span></button>`;
-      } else if (nx === null) {
-        act = `<button class="btn btn--sm" data-action="watch" type="button"><i data-lucide="check"></i><span>Terminei</span></button>`;
-      } else {
-        act = `<button class="btn btn--sm" data-action="episodes" type="button"><i data-lucide="list-video"></i><span>${nx ? `T${nx.s} E${nx.e}` : 'Episódios'}</span></button>`;
-      }
+      // igual à Minha lista: o play principal CONTINUA o episódio onde parou
+      const cur = sh ? Playlist.episodeUrl(sh, p.season, p.episode) : null;
+      const main = cur
+        ? `<button class="btn btn--sm btn--watchnow" data-action="continue" data-s="${p.season}" data-e="${p.episode}" type="button" data-own-pop><i data-lucide="play"></i><span>Continuar T${p.season} E${p.episode}</span></button>`
+        : `<button class="btn btn--sm" data-action="episodes" type="button"><i data-lucide="list-video"></i><span>Episódios</span></button>`;
+      // e, menor, o próximo (para quando já terminou o atual)
+      let second = '';
+      if (nx && nx.url) second = `<button class="btn btn--sm btn--link cont-card__next" data-action="continue" data-s="${nx.s}" data-e="${nx.e}" type="button" data-own-pop><i data-lucide="skip-forward"></i><span>Próximo: T${nx.s} E${nx.e}</span></button>`;
+      else if (nx === null) second = `<button class="btn btn--sm btn--link cont-card__next" data-action="watch" type="button"><i data-lucide="check"></i><span>Terminei a série</span></button>`;
+      const info = loading ? '<span class="spinner"></span>'
+        : nx === null ? 'Era o último episódio'
+          : nx && !nx.url ? `Próximo: T${nx.s} E${nx.e} · fora da playlist`
+            : !cur && sh ? 'Esse episódio não está na playlist' : '';
+      const act = main + second;
       return `<article class="cont-card" data-id="${esc(show.id)}">
         <button class="cont-card__poster" data-action="episodes" type="button" aria-label="Temporadas e episódios de ${esc(show.title)}">${posterHTML(show, 'poster--thumb', 'w154')}</button>
         <div class="cont-card__info">
           <b title="${esc(show.title)}">${esc(show.title)}</b>
           <span>Parou em T${p.season} · E${p.episode}</span>
-          <small>${nx === null ? 'Era o último episódio' : nx ? `Próximo: T${nx.s} E${nx.e}${nx.url ? '' : ' · fora da playlist'}` : loading ? '<span class="spinner"></span>' : 'Escolha o próximo episódio'}</small>
+          ${p.epName ? `<small title="${esc(p.epName)}">${esc(p.epName)}</small>` : ''}
+          ${info ? `<small>${info}</small>` : ''}
           ${tp ? `<small class="cont-card__partner">${esc(pn)} está em T${tp.season} E${tp.episode}</small>` : ''}
           <div class="cont-card__act">${act}</div>
         </div>

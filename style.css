@@ -1781,3 +1781,7 @@ html.home-locked body { overscroll-behavior: none; }
   .cont-strip__row::-webkit-scrollbar { display: block; width: 4px; }
   .cont-card { width: auto; }
 }
+
+.cont-card__act { display: grid; gap: 4px; }
+.cont-card__next { height: 28px !important; font-size: .76rem; color: #bdb6a7; }
+.cont-card__next:hover { color: var(--text); }
