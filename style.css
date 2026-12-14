@@ -1740,3 +1740,29 @@ html.home-locked body { overscroll-behavior: none; }
    para "Sortear de novo" nunca ser pulado pelo encaixe da rolagem */
 .intro__title { font-size: min(clamp(4.4rem, 22vw, 12rem), 15svh); }
 .intro-end { height: 0; scroll-snap-align: end; }
+
+/* ---------- continuar assistindo (catálogo de séries) ---------- */
+.cont-strip { margin: 0 0 26px; }
+.cont-strip__k { margin: 0 0 10px; }
+.cont-strip__k span { color: var(--gold); margin-left: 6px; }
+.cont-strip__row {
+  display: flex; gap: 12px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; padding-bottom: 6px; margin-right: -20px; padding-right: 20px;
+  scrollbar-width: thin;
+}
+.cont-card {
+  flex: 0 0 auto; width: 272px; scroll-snap-align: start;
+  display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: start;
+  padding: 12px; border: 1px solid var(--line-2); border-radius: 10px; background: rgba(20, 18, 15, .85);
+}
+.cont-card__poster { padding: 0; border: 0; background: none; cursor: pointer; }
+.cont-card__poster .poster { width: 64px; border-radius: 4px; }
+.cont-card__info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cont-card__info b { font-family: var(--serif); font-weight: 400; font-size: 1.3rem; line-height: 1.05; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cont-card__info > span { font-size: .84rem; color: var(--text); }
+.cont-card__info small { font-size: .76rem; color: #bdb6a7; }
+.cont-card__info small .spinner { width: 10px; height: 10px; }
+.cont-card__partner { color: var(--gold) !important; }
+.cont-card__act { margin-top: 8px; }
+.cont-card__act .btn { width: 100%; justify-content: center; }
+@media (min-width: 900px) { .cont-strip__row { margin-right: 0; padding-right: 0; } }

@@ -436,6 +436,7 @@ const Home = {
   switchKind() {
     this.genre = 'all'; this.query = ''; this.token++; this.loading = false;
     this.renderChips();
+    ContStrip.render();
     $('#search-input').value = ''; $('#search-clear').hidden = true;
     this.scroller.scrollTo({ top: 0, behavior: 'auto' });
     this.reset();
@@ -639,6 +640,76 @@ const Home = {
 /* =========================================================================
    DETALHES (sheet)
    ========================================================================= */
+/* =========================================================================
+   CONTINUAR ASSISTINDO — faixa no topo do catálogo de séries, com o play do próximo episódio
+   ========================================================================= */
+const ContStrip = {
+  pending: new Set(), // séries cujo próximo episódio ainda está sendo descoberto
+  done: new Set(),    // já buscamos e mesmo assim não sabemos (sem temporadas no TMDB)
+  /** próximo episódio depois de onde parou: pela playlist (o que dá para tocar) ou pelas temporadas do TMDB */
+  nextOf(show, p) {
+    const sh = Playlist.findShow(show);
+    const full = registry.get(show.id);
+    const bySeasons = full && full.seasons && full.seasons.some((x) => x.n > 0) ? Episodes.next(full, p.season, p.episode) : undefined;
+    if (sh && sh.eps.length) {
+      const after = sh.eps.filter((x) => x[0] > 0 && (x[0] > p.season || (x[0] === p.season && x[1] > p.episode)))
+        .sort((a, b) => a[0] - b[0] || a[1] - b[1])[0];
+      if (after) {
+        // a playlist pode pular episódios: se o TMDB diz que o próximo é outro, vale o do TMDB (sem link)
+        if (bySeasons && (bySeasons.s !== after[0] || bySeasons.e !== after[1])) return { ...bySeasons, url: null };
+        return { s: after[0], e: after[1], url: after[2] ? Playlist.episodeUrl(sh, after[0], after[1]) : null };
+      }
+    }
+    if (bySeasons !== undefined) return bySeasons ? { ...bySeasons, url: sh ? Playlist.episodeUrl(sh, bySeasons.s, bySeasons.e) : null } : null;
+    return undefined; // ainda não sabemos
+  },
+  /** busca o que falta (temporadas no TMDB, episódios da playlist pela API) e redesenha */
+  resolve(show) {
+    if (this.pending.has(show.id)) return;
+    this.pending.add(show.id);
+    const jobs = [];
+    if (!(registry.get(show.id) || {}).seasons) jobs.push(full(show.id).catch(() => null));
+    if (!Playlist.findShow(show) && Playlist.hasShow(show)) jobs.push(Playlist.ensureShow(show).catch(() => null));
+    Promise.all(jobs).then(() => { this.done.add(show.id); this.render(); });
+  },
+  render() {
+    const box = $('#cont-strip');
+    if (!box) return;
+    const list = Kind.tv && S.user ? [...S.tv.my.progress.values()].filter((e) => e.movie).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 12) : [];
+    if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
+    const pn = partnerName().split(/\s+/)[0];
+    const cards = list.map((p) => {
+      const show = p.movie;
+      if (!registry.get(show.id)) reg(show);
+      const nx = this.nextOf(show, p);
+      if (nx === undefined && !this.done.has(show.id)) this.resolve(show);
+      const loading = nx === undefined && !this.done.has(show.id);
+      const tp = S.couple ? S.tv.their.progress.get(show.id) : null;
+      let act;
+      if (nx && nx.url) {
+        act = `<button class="btn btn--sm btn--watchnow" data-action="continue" data-s="${nx.s}" data-e="${nx.e}" type="button" data-own-pop><i data-lucide="play"></i><span>T${nx.s} E${nx.e}</span></button>`;
+      } else if (nx === null) {
+        act = `<button class="btn btn--sm" data-action="watch" type="button"><i data-lucide="check"></i><span>Terminei</span></button>`;
+      } else {
+        act = `<button class="btn btn--sm" data-action="episodes" type="button"><i data-lucide="list-video"></i><span>${nx ? `T${nx.s} E${nx.e}` : 'Episódios'}</span></button>`;
+      }
+      return `<article class="cont-card" data-id="${esc(show.id)}">
+        <button class="cont-card__poster" data-action="episodes" type="button" aria-label="Temporadas e episódios de ${esc(show.title)}">${posterHTML(show, 'poster--thumb', 'w154')}</button>
+        <div class="cont-card__info">
+          <b title="${esc(show.title)}">${esc(show.title)}</b>
+          <span>Parou em T${p.season} · E${p.episode}</span>
+          <small>${nx === null ? 'Era o último episódio' : nx ? `Próximo: T${nx.s} E${nx.e}${nx.url ? '' : ' · fora da playlist'}` : loading ? '<span class="spinner"></span>' : 'Escolha o próximo episódio'}</small>
+          ${tp ? `<small class="cont-card__partner">${esc(pn)} está em T${tp.season} E${tp.episode}</small>` : ''}
+          <div class="cont-card__act">${act}</div>
+        </div>
+      </article>`;
+    }).join('');
+    box.hidden = false;
+    box.innerHTML = `<p class="kicker cont-strip__k">Continuar assistindo <span>${list.length}</span></p><div class="cont-strip__row">${cards}</div>`;
+    icons();
+  },
+};
+
 /* catálogo de séries: "Temporadas" vem de uma busca por série (guardada no aparelho) */
 function seasonsFact(mv) {
   const n = mv.nSeasons || TMDB.seasonsKnown(mv.id);
@@ -3008,7 +3079,12 @@ async function onClick(e) {
   if (cont) {
     const host = cont.closest('[data-id]'); const id = host && host.dataset.id;
     const show = registry.get(id) || (S.tv.my.progress.get(id) || {}).movie;
-    if (show) { pop(e, cont, { count: 30 }); Episodes.choose(show, +cont.dataset.s, +cont.dataset.e, true, (S.tv.my.progress.get(id) || {}).epName); }
+    if (show) {
+      pop(e, cont, { count: 30 });
+      const p = S.tv.my.progress.get(id) || {};
+      const same = p.season === +cont.dataset.s && p.episode === +cont.dataset.e;
+      Episodes.choose(show, +cont.dataset.s, +cont.dataset.e, true, same ? p.epName : '');
+    }
     return;
   }
   const person = e.target.closest('[data-person]');
@@ -3157,7 +3233,7 @@ function boot() {
   Auth.init(); Home.init(); Casal.init(); Match.initKeys(); Merge.init(); MyList.init(); Recap.init();
   initPWA();
   // playlist pessoal (fica só neste aparelho)
-  Playlist.load().then(() => Playlist.loadSite()).then(() => { addPlayButtons(); if (Details.current) refreshDetailsPlay(); });
+  Playlist.load().then(() => Playlist.loadSite()).then(() => { addPlayButtons(); ContStrip.render(); if (Details.current) refreshDetailsPlay(); });
   Router.fromHash(); // guarda convite do link antes do login
 
   document.addEventListener('click', onClick);
@@ -3223,6 +3299,7 @@ function boot() {
       if (tvp && mv) { tvp.outerHTML = tvProgressHTML(mv); icons(); }
     }
     if (what === 'my' || what === 'their' || what === 'couple') Episodes.refresh();
+    if (what === 'my' || what === 'their' || what === 'auth' || what === 'couple') ContStrip.render();
     syncActionStates();
     if (Router.current === 'list') MyList.render();
     if (Router.current === 'recap' && (what === 'my' || what === 'their') && !Recap.open) Recap.renderControls();
