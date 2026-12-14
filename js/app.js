@@ -525,6 +525,12 @@ const Home = {
     };
     sc.addEventListener('wheel', (e) => {
       if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; // zoom / rolagem lateral
+      // coluna "Continuar assistindo" com rolagem própria: a roda rola a lista enquanto houver o que rolar
+      const own = e.target.closest('.cont-strip__row');
+      if (own && own.scrollHeight > own.clientHeight + 2) {
+        const atTop = own.scrollTop <= 0, atEnd = own.scrollTop + own.clientHeight >= own.scrollHeight - 2;
+        if ((e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atEnd)) return;
+      }
       e.preventDefault();
       const now = performance.now();
       if (lock) { lastWheel = now; return; } // ignora a inércia do trackpad do mesmo gesto
@@ -676,6 +682,7 @@ const ContStrip = {
     const box = $('#cont-strip');
     if (!box) return;
     const list = Kind.tv && S.user ? [...S.tv.my.progress.values()].filter((e) => e.movie).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 12) : [];
+    box.parentElement.classList.toggle('has-cont', !!list.length);
     if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
     const pn = partnerName().split(/\s+/)[0];
     const cards = list.map((p) => {
